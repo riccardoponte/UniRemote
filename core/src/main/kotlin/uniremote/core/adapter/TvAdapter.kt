@@ -1,0 +1,65 @@
+package uniremote.core.adapter
+
+import uniremote.core.model.RemoteCommand
+import uniremote.core.model.TvBrand
+import uniremote.core.model.TvCapabilities
+import uniremote.core.store.SavedDevice
+
+/** Interfaccia comune a tutti i protocolli (Samsung, LG, Android TV, VIDAA, Roku, DLNA). */
+interface TvAdapter {
+    val id: String
+    val brand: TvBrand
+    val name: String
+    val ip: String
+    val capabilities: TvCapabilities
+
+    suspend fun connect()
+    suspend fun disconnect()
+    suspend fun sendCommand(command: RemoteCommand)
+    suspend fun sendText(text: String)
+
+    /**
+     * Avvia o completa l'associazione.
+     * - `pin == null`: avvia il pairing (prompt sulla TV oppure codice mostrato sullo schermo).
+     * - `pin != null`: invia il codice inserito dall'utente.
+     */
+    suspend fun pair(pin: String? = null)
+
+    /** Stato aggiornato da salvare su disco (token, chiavi, MAC). Null se non c'è nulla di nuovo. */
+    fun exportState(): SavedDevice? = null
+
+    /** True se l'adattatore può inviare comandi in questo momento. */
+    val isConnected: Boolean get() = false
+}
+
+/** Adattatori che si completano con un codice mostrato sulla TV. */
+interface PinPairing {
+    val awaitingPin: Boolean
+    val pinLength: Int
+    val pinIsHex: Boolean
+}
+
+enum class ErrorKind {
+    TIMEOUT,
+    TV_OFFLINE,
+    PAIRING_REQUIRED,
+    PAIRING_REJECTED,
+    INVALID_PIN,
+    AUTH_FAILED,
+    UNSUPPORTED,
+    PROTOCOL,
+    NETWORK,
+    GENERAL,
+}
+
+class TvRemoteException(
+    message: String,
+    val kind: ErrorKind = ErrorKind.GENERAL,
+    cause: Throwable? = null,
+) : Exception(message, cause)
+
+internal fun offline(name: String): TvRemoteException =
+    TvRemoteException("$name non è collegata. Seleziona la TV o riprova la connessione.", ErrorKind.TV_OFFLINE)
+
+internal fun unsupported(command: RemoteCommand, brand: String): TvRemoteException =
+    TvRemoteException("Comando $command non supportato da $brand.", ErrorKind.UNSUPPORTED)

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Corpo del telecomando -->
+    <path
+        android:fillColor="#18181C"
+        android:strokeColor="#7AB8FF"
+        android:strokeWidth="2.4"
+        android:pathData="M44,24 L64,24 A8,8 0 0 1 72,32 L72,72 A8,8 0 0 1 64,80 L44,80 A8,8 0 0 1 36,72 L36,32 A8,8 0 0 1 44,24 Z" />
+    <!-- Croce direzionale -->
+    <path
+        android:fillColor="#F4F4F5"
+        android:pathData="M52,34 L56,34 L56,40 L62,40 L62,44 L56,44 L56,50 L52,50 L52,44 L46,44 L46,40 L52,40 Z" />
+    <!-- Tasto OK -->
+    <path
+        android:fillColor="#7AB8FF"
+        android:pathData="M54,51 A3,3 0 1 1 53.99,51 Z" />
+    <!-- Volume e canali -->
+    <path
+        android:fillColor="#A1A1AA"
+        android:pathData="M44,60 L50,60 L50,62 L44,62 Z M44,64 L50,64 L50,66 L44,66 Z M44,68 L50,68 L50,70 L44,70 Z" />
+    <path
+        android:fillColor="#A1A1AA"
+        android:pathData="M58,60 L64,60 L64,62 L58,62 Z M58,64 L64,64 L64,66 L58,66 Z M58,68 L64,68 L64,70 L58,70 Z" />
+</vector>

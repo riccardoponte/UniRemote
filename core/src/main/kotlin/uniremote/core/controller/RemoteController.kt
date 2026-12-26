@@ -1,0 +1,559 @@
+package uniremote.core.controller
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import uniremote.core.adapter.ErrorKind
+import uniremote.core.adapter.PinPairing
+import uniremote.core.adapter.TvAdapter
+import uniremote.core.adapter.TvAdapterFactory
+import uniremote.core.adapter.TvRemoteException
+import uniremote.core.adapter.unsupported
+import uniremote.core.discovery.DiscoveryService
+import uniremote.core.discovery.TvDiscovery
+import uniremote.core.model.RemoteCommand
+import uniremote.core.model.TvBrand
+import uniremote.core.model.TvDevice
+import uniremote.core.protocol.WakeOnLan
+import uniremote.core.store.DeviceMerger
+import uniremote.core.store.DeviceRepository
+import uniremote.core.store.SavedDevice
+import uniremote.core.util.IpValidator
+import uniremote.core.util.MacAddress
+import kotlin.coroutines.coroutineContext
+
+/**
+ * Cervello dell'app: scoperta, connessione, pairing, invio comandi e persistenza.
+ * Espone tutto lo stato con un unico StateFlow.
+ */
+class RemoteController(
+    private val repository: DeviceRepository,
+    private val discovery: TvDiscovery = DiscoveryService(),
+    private val adapterFactory: TvAdapterFactory = TvAdapterFactory(repository),
+    private val wakeOnLan: (String) -> Unit = { mac -> WakeOnLan.send(mac) },
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    private val _state = MutableStateFlow(RemoteUiState())
+    val state: StateFlow<RemoteUiState> = _state.asStateFlow()
+
+    private val commandMutex = Mutex()
+    private var activeAdapter: TvAdapter? = null
+    private var connectionJob: Job? = null
+    private var scanJob: Job? = null
+    private var discoveredDrafts: List<SavedDevice> = emptyList()
+    private var discoveredIds: Set<String> = emptySet()
+    private var started = false
+    private var manualJob: Job? = null
+
+    /** Carica i dispositivi salvati e si collega all'ultima TV usata. */
+    fun start() {
+        if (started) return
+        started = true
+        val stored = repository.devices
+        val last = repository.lastDeviceId?.let { id -> stored.firstOrNull { it.id == id } }
+            ?: stored.lastOrNull { it.paired }
+        refreshDevices(selectedId = last?.id)
+        if (last != null) selectDevice(last.id)
+    }
+
+    fun shutdown() {
+        connectionJob?.cancel()
+        scanJob?.cancel()
+        manualJob?.cancel()
+        val adapter = activeAdapter
+        activeAdapter = null
+        if (adapter != null) {
+            scope.launch { runCatching { adapter.disconnect() } }
+        }
+        scope.cancel()
+    }
+
+    // ------------------------------------------------------------------ lista dispositivi
+
+    private fun savedFor(id: String): SavedDevice? = repository.find(id) ?: discoveredDrafts.firstOrNull { it.id == id }
+
+    private fun refreshDevices(selectedId: String? = _state.value.selectedDeviceId) {
+        val stored = repository.devices.map { TvDevice.from(it, foundInLastScan = it.id in discoveredIds, savedInStore = true) }
+        val fresh = discoveredDrafts
+            .filter { draft -> repository.devices.none { DeviceMerger.matches(it, draft) } }
+            .map { TvDevice.from(it, foundInLastScan = true, savedInStore = false) }
+        val devices = stored + fresh
+        _state.update { it.copy(devices = devices, selectedDeviceId = selectedId?.takeIf { id -> devices.any { it.id == id } }) }
+    }
+
+    // ------------------------------------------------------------------ scansione
+
+    fun scan() {
+        if (scanJob?.isActive == true) return
+        scanJob = scope.launch {
+            _state.update { it.copy(isScanning = true, error = null, notice = null) }
+            try {
+                val drafts = discovery.discover()
+                applyDiscovery(drafts)
+                _state.update {
+                    it.copy(
+                        isScanning = false,
+                        notice = if (drafts.isEmpty()) "Nessuna TV trovata. Controlla che sia accesa e sulla stessa rete Wi-Fi." else "Trovate ${drafts.size} TV",
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(isScanning = false, error = "Scansione non riuscita: ${e.message ?: "errore sconosciuto"}") }
+            }
+        }
+    }
+
+    private fun applyDiscovery(drafts: List<SavedDevice>) {
+        val result = DeviceMerger.merge(repository.devices, drafts)
+        repository.replaceAll(result.stored)
+        discoveredDrafts = result.fresh
+        val matchedStored = drafts.mapNotNull { draft -> result.stored.firstOrNull { DeviceMerger.matches(it, draft) }?.id }.toSet()
+        discoveredIds = matchedStored + drafts.map { it.id }
+        refreshDevices()
+    }
+
+    /** Inserimento manuale: probe rapido delle porte note e dei protocolli. */
+    fun addManualDevice(ip: String, mac: String?, forcedBrand: TvBrand?) {
+        val cleanIp = ip.trim()
+        if (!IpValidator.isValidIPv4(cleanIp)) {
+            _state.update { it.copy(error = "Indirizzo IP non valido: «$cleanIp». Esempio: 192.168.1.50") }
+            return
+        }
+        if (!mac.isNullOrBlank() && !MacAddress.isValid(mac)) {
+            _state.update { it.copy(error = "MAC address non valido: «$mac». Esempio: AA:BB:CC:DD:EE:FF") }
+            return
+        }
+        manualJob?.cancel()
+        manualJob = scope.launch {
+            _state.update { it.copy(isBusy = true, error = null, notice = null) }
+            try {
+                val drafts = discovery.probeManual(cleanIp, mac, forcedBrand)
+                if (drafts.isEmpty()) {
+                    _state.update {
+                        it.copy(
+                            isBusy = false,
+                            error = "Nessuna TV supportata risponde su $cleanIp. Controlla l'IP, che la TV sia accesa e sulla stessa rete, oppure scegli il tipo di TV.",
+                        )
+                    }
+                    return@launch
+                }
+                val result = DeviceMerger.merge(repository.devices, drafts)
+                repository.replaceAll(result.stored)
+                discoveredDrafts = (discoveredDrafts + result.fresh).distinctBy { it.id }
+                val targetId = drafts.firstNotNullOf { draft ->
+                    result.stored.firstOrNull { DeviceMerger.matches(it, draft) }?.id ?: result.fresh.firstOrNull { it.id == draft.id }?.id
+                }
+                discoveredIds = discoveredIds + targetId
+                refreshDevices()
+                _state.update { it.copy(isBusy = false) }
+                selectDevice(targetId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(isBusy = false, error = "Inserimento non riuscito: ${e.message ?: "errore sconosciuto"}") }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ selezione e connessione
+
+    fun selectDevice(id: String) {
+        connectionJob?.cancel()
+        connectionJob = scope.launch {
+            val previous = activeAdapter
+            activeAdapter = null
+            if (previous != null) runCatching { previous.disconnect() }
+            _state.update {
+                it.copy(
+                    selectedDeviceId = id,
+                    link = LinkState.CONNECTING,
+                    linkDetail = "Connessione in corso…",
+                    error = null,
+                    notice = null,
+                    pinRequest = null,
+                    isBusy = true,
+                )
+            }
+            refreshDevices(selectedId = id)
+            val saved = savedFor(id)
+            if (saved == null) {
+                fail("Dispositivo non trovato.")
+                return@launch
+            }
+            val adapter = try {
+                adapterFactory.create(saved)
+            } catch (e: TvRemoteException) {
+                fail(e.message ?: "Tipo di TV non supportato.")
+                return@launch
+            }
+            activeAdapter = adapter
+            try {
+                if (adapterFactory.needsPairing(saved)) {
+                    pairAndConnect(adapter, saved)
+                } else {
+                    try {
+                        adapter.connect()
+                    } catch (e: TvRemoteException) {
+                        if (e.kind == ErrorKind.PAIRING_REQUIRED) {
+                            pairAndConnect(adapter, saved)
+                            return@launch
+                        }
+                        throw e
+                    }
+                    onConnected(adapter, saved)
+                }
+            } catch (e: CancellationException) {
+                runCatching { adapter.disconnect() }
+                throw e
+            } catch (e: TvRemoteException) {
+                adapterFailed(adapter, saved, e)
+            } catch (e: Exception) {
+                adapterFailed(adapter, saved, TvRemoteException(e.message ?: "Errore imprevisto", ErrorKind.GENERAL, e))
+            }
+        }
+    }
+
+    private suspend fun pairAndConnect(adapter: TvAdapter, saved: SavedDevice) {
+        _state.update {
+            it.copy(
+                link = LinkState.PAIRING,
+                linkDetail = pairingDetail(adapter.brand),
+                isBusy = true,
+                pinRequest = null,
+                error = null,
+            )
+        }
+        adapter.pair(null)
+        coroutineContext.ensureActive()
+        persistAdapter(adapter, saved)
+        val pinPairing = adapter as? PinPairing
+        if (pinPairing != null && pinPairing.awaitingPin) {
+            _state.update {
+                it.copy(
+                    isBusy = false,
+                    linkDetail = "In attesa del codice…",
+                    pinRequest = pinRequestFor(adapter.brand, saved, pinPairing),
+                )
+            }
+            return
+        }
+        adapter.connect()
+        onConnected(adapter, saved)
+    }
+
+    private fun pairingDetail(brand: TvBrand): String = when (brand) {
+        TvBrand.SAMSUNG -> "Premi «Consenti» sulla TV Samsung…"
+        TvBrand.LG -> "Premi «Accetta» sulla TV LG…"
+        TvBrand.ANDROID_TV, TvBrand.HISENSE_VIDAA -> "Associazione in corso…"
+        else -> "Connessione in corso…"
+    }
+
+    private fun pinRequestFor(brand: TvBrand, saved: SavedDevice, pinPairing: PinPairing): PinRequest =
+        if (pinPairing.pinIsHex) {
+            PinRequest(
+                deviceId = saved.id,
+                deviceName = saved.name,
+                title = "Codice di associazione",
+                message = "Inserisci il codice esadecimale di ${pinPairing.pinLength} caratteri mostrato sulla TV.",
+                length = pinPairing.pinLength,
+                hexOnly = true,
+            )
+        } else {
+            PinRequest(
+                deviceId = saved.id,
+                deviceName = saved.name,
+                title = "PIN di associazione",
+                message = "Inserisci il PIN di ${pinPairing.pinLength} cifre mostrato sulla TV Hisense.",
+                length = pinPairing.pinLength,
+                hexOnly = false,
+            )
+        }
+
+    private suspend fun onConnected(adapter: TvAdapter, saved: SavedDevice) {
+        coroutineContext.ensureActive()
+        persistAdapter(adapter, saved)
+        val base = repository.find(adapter.id) ?: saved
+        val updated = base.copy(paired = true, lastUsedAt = System.currentTimeMillis())
+        repository.upsert(updated)
+        repository.setLastDeviceId(updated.id)
+        discoveredDrafts = discoveredDrafts.filterNot { it.id == updated.id }
+        discoveredIds = discoveredIds + updated.id
+        refreshDevices(selectedId = updated.id)
+        _state.update {
+            it.copy(
+                selectedDeviceId = updated.id,
+                link = LinkState.CONNECTED,
+                linkDetail = "Connessa · ${updated.ip}",
+                error = null,
+                notice = null,
+                pinRequest = null,
+                isBusy = false,
+            )
+        }
+    }
+
+    private suspend fun adapterFailed(adapter: TvAdapter, saved: SavedDevice, e: TvRemoteException) {
+        runCatching { persistAdapter(adapter, saved) }
+        runCatching { adapter.disconnect() }
+        // L'adattatore resta attivo: con il MAC salvato il tasto POWER può comunque inviare il Wake-on-LAN.
+        _state.update {
+            it.copy(
+                link = LinkState.DISCONNECTED,
+                linkDetail = e.message ?: "Non connessa",
+                error = e.message ?: "Connessione non riuscita",
+                pinRequest = null,
+                isBusy = false,
+            )
+        }
+    }
+
+    private fun fail(message: String) {
+        _state.update { it.copy(link = LinkState.DISCONNECTED, linkDetail = message, error = message, isBusy = false) }
+    }
+
+    /** Salva su disco i dati aggiornati dall'adattatore (token, client-key, certificato, MAC). */
+    private fun persistAdapter(adapter: TvAdapter, fallback: SavedDevice) {
+        val exported = adapter.exportState()
+        val base = repository.find(adapter.id) ?: discoveredDrafts.firstOrNull { it.id == adapter.id } ?: fallback
+        var updated = base
+        if (exported != null) {
+            updated = base.copy(
+                name = exported.name.ifBlank { base.name },
+                model = exported.model ?: base.model,
+                mac = exported.mac ?: base.mac,
+                token = exported.token ?: base.token,
+                clientKey = exported.clientKey ?: base.clientKey,
+                tlsClientCertPem = exported.tlsClientCertPem ?: base.tlsClientCertPem,
+                tlsClientKeyPem = exported.tlsClientKeyPem ?: base.tlsClientKeyPem,
+                upnpDescriptionUrl = exported.upnpDescriptionUrl ?: base.upnpDescriptionUrl,
+                upnpControlUrl = exported.upnpControlUrl ?: base.upnpControlUrl,
+                upnpServiceType = exported.upnpServiceType ?: base.upnpServiceType,
+                vidaaClientId = exported.vidaaClientId ?: base.vidaaClientId,
+                paired = base.paired || exported.paired,
+                lastVolume = exported.lastVolume ?: base.lastVolume,
+            )
+        }
+        repository.upsert(updated)
+        discoveredDrafts = discoveredDrafts.filterNot { it.id == updated.id }
+        refreshDevices()
+    }
+
+    // ------------------------------------------------------------------ pairing con PIN
+
+    fun submitPin(pin: String) {
+        val request = _state.value.pinRequest ?: return
+        val adapter = activeAdapter ?: return
+        val saved = savedFor(request.deviceId) ?: return
+        val clean = pin.trim().let { if (request.hexOnly) it.uppercase() else it }
+        val valid = clean.length == request.length && clean.all { if (request.hexOnly) it in "0123456789ABCDEF" else it.isDigit() }
+        if (!valid) {
+            _state.update {
+                it.copy(
+                    pinRequest = request.copy(
+                        error = if (request.hexOnly) "Servono ${request.length} caratteri esadecimali (0-9, A-F)." else "Servono ${request.length} cifre.",
+                    )
+                )
+            }
+            return
+        }
+        scope.launch {
+            _state.update { it.copy(isBusy = true, pinRequest = request.copy(error = null)) }
+            try {
+                adapter.pair(clean)
+                persistAdapter(adapter, saved)
+                val pinPairing = adapter as? PinPairing
+                if (pinPairing != null && pinPairing.awaitingPin) {
+                    _state.update {
+                        it.copy(isBusy = false, pinRequest = request.copy(error = "Codice non accettato. Controlla il codice e riprova."))
+                    }
+                    return@launch
+                }
+                _state.update { it.copy(pinRequest = null, link = LinkState.CONNECTING, linkDetail = "Connessione in corso…") }
+                adapter.connect()
+                onConnected(adapter, saved)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: TvRemoteException) {
+                if (e.kind == ErrorKind.INVALID_PIN) {
+                    _state.update { it.copy(isBusy = false, pinRequest = request.copy(error = e.message ?: "Codice errato.")) }
+                } else {
+                    adapterFailed(adapter, saved, e)
+                }
+            } catch (e: Exception) {
+                adapterFailed(adapter, saved, TvRemoteException(e.message ?: "Errore durante l'associazione", ErrorKind.GENERAL, e))
+            }
+        }
+    }
+
+    fun cancelPin() {
+        _state.value.pinRequest ?: return
+        _state.update { it.copy(pinRequest = null) }
+        connectionJob?.cancel()
+        scope.launch {
+            val adapter = activeAdapter
+            activeAdapter = null
+            if (adapter != null) runCatching { adapter.disconnect() }
+            _state.update {
+                it.copy(
+                    link = LinkState.DISCONNECTED,
+                    linkDetail = it.selectedDevice?.let { d -> "Non connessa · ${d.ip}" } ?: "Nessuna TV selezionata",
+                    isBusy = false,
+                    pinRequest = null,
+                )
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ comandi
+
+    fun send(command: RemoteCommand) {
+        scope.launch {
+            commandMutex.withLock {
+                val now = _state.value
+                val device = now.selectedDevice
+                val adapter = activeAdapter
+                if (device == null) {
+                    _state.update { it.copy(error = "Seleziona una TV per usare il telecomando.") }
+                    return@withLock
+                }
+                if (command == RemoteCommand.POWER) {
+                    handlePower(device, adapter)
+                    return@withLock
+                }
+                if (adapter == null || now.link != LinkState.CONNECTED || !adapter.isConnected) {
+                    _state.update { it.copy(error = "La TV non è collegata. Seleziona la TV e riprova.") }
+                    return@withLock
+                }
+                if (!adapter.capabilities.supports(command)) {
+                    _state.update { it.copy(error = "${device.name}: ${unsupported(command, device.brand.displayName).message}") }
+                    return@withLock
+                }
+                try {
+                    adapter.sendCommand(command)
+                } catch (e: TvRemoteException) {
+                    commandFailed(adapter, e)
+                } catch (e: Exception) {
+                    _state.update { it.copy(error = e.message ?: "Invio comando non riuscito.") }
+                }
+            }
+        }
+    }
+
+    private suspend fun handlePower(device: TvDevice, adapter: TvAdapter?) {
+        val connected = adapter != null && adapter.isConnected && _state.value.link == LinkState.CONNECTED
+        if (connected && adapter!!.capabilities.supports(RemoteCommand.POWER)) {
+            try {
+                adapter.sendCommand(RemoteCommand.POWER)
+                return
+            } catch (e: TvRemoteException) {
+                if (device.wakeOnLanAvailable) {
+                    wake(device)
+                } else {
+                    commandFailed(adapter, e)
+                }
+                return
+            }
+        }
+        if (device.wakeOnLanAvailable) {
+            wake(device)
+            return
+        }
+        _state.update {
+            it.copy(error = "TV non collegata e MAC sconosciuto: impossibile inviare il Wake-on-LAN. Accendi la TV o aggiungila con il MAC address.")
+        }
+    }
+
+    private fun wake(device: TvDevice) {
+        try {
+            wakeOnLan(device.mac!!)
+            _state.update { it.copy(notice = "Wake-on-LAN inviato a ${device.name} (${device.mac})", error = null) }
+        } catch (e: Exception) {
+            _state.update { it.copy(error = "Invio Wake-on-LAN non riuscito: ${e.message ?: "errore di rete"}") }
+        }
+    }
+
+    private suspend fun commandFailed(adapter: TvAdapter, e: TvRemoteException) {
+        val offlineNow = (e.kind == ErrorKind.TV_OFFLINE || e.kind == ErrorKind.NETWORK || e.kind == ErrorKind.TIMEOUT) && !adapter.isConnected
+        _state.update {
+            it.copy(
+                error = e.message ?: "Comando non riuscito.",
+                link = if (offlineNow) LinkState.DISCONNECTED else it.link,
+                linkDetail = if (offlineNow) "Non connessa" else it.linkDetail,
+            )
+        }
+    }
+
+    fun sendText(text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        scope.launch {
+            commandMutex.withLock {
+                val now = _state.value
+                val device = now.selectedDevice ?: return@withLock
+                val adapter = activeAdapter
+                if (adapter == null || now.link != LinkState.CONNECTED || !adapter.isConnected) {
+                    _state.update { it.copy(error = "La TV non è collegata. Seleziona la TV e riprova.") }
+                    return@withLock
+                }
+                if (!adapter.capabilities.textInput) {
+                    _state.update { it.copy(error = "L'invio di testo non è disponibile su ${device.brand.displayName}.") }
+                    return@withLock
+                }
+                try {
+                    adapter.sendText(clean)
+                    _state.update { it.copy(notice = "Testo inviato a ${device.name}", error = null) }
+                } catch (e: TvRemoteException) {
+                    commandFailed(adapter, e)
+                } catch (e: Exception) {
+                    _state.update { it.copy(error = e.message ?: "Invio testo non riuscito.") }
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ azioni UI
+
+    fun forgetDevice(id: String) {
+        val wasSelected = _state.value.selectedDeviceId == id
+        if (wasSelected) {
+            connectionJob?.cancel()
+            scope.launch {
+                val adapter = activeAdapter
+                activeAdapter = null
+                if (adapter != null) runCatching { adapter.disconnect() }
+            }
+        }
+        repository.remove(id)
+        discoveredDrafts = discoveredDrafts.filterNot { it.id == id }
+        discoveredIds = discoveredIds - id
+        refreshDevices(selectedId = if (wasSelected) null else _state.value.selectedDeviceId)
+        if (wasSelected) {
+            _state.update {
+                it.copy(
+                    selectedDeviceId = null,
+                    link = LinkState.DISCONNECTED,
+                    linkDetail = "Nessuna TV selezionata",
+                    pinRequest = null,
+                    isBusy = false,
+                )
+            }
+        }
+    }
+
+    fun dismissError() = _state.update { it.copy(error = null) }
+
+    fun dismissNotice() = _state.update { it.copy(notice = null) }
+}
