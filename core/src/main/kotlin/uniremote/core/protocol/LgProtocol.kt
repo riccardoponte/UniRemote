@@ -12,6 +12,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import uniremote.core.model.RemoteCommand
+import uniremote.core.model.TvApp
 
 /** Protocollo LG webOS: WebSocket 3000/3001, handshake `register`, comandi SSAP e socket pointer. */
 object LgProtocol {
@@ -136,6 +137,18 @@ object LgProtocol {
     fun setMutePayload(muted: Boolean): JsonObject = buildJsonObject { put("mute", muted) }
 
     fun launchSettingsPayload(): JsonObject = buildJsonObject { put("id", "com.palm.app.settings") }
+
+    /** App id webOS per Netflix, YouTube e DAZN (ssap://system.launcher/launch). */
+    fun launchAppPayload(app: TvApp): JsonObject = buildJsonObject {
+        put(
+            "id",
+            when (app) {
+                TvApp.NETFLIX -> "netflix"
+                TvApp.YOUTUBE -> "youtube.leanback.v4"
+                TvApp.DAZN -> "dazn"
+            },
+        )
+    }
 
     fun switchInputPayload(inputId: String): JsonObject = buildJsonObject { put("inputId", inputId) }
 

@@ -1,6 +1,7 @@
 package uniremote.core.adapter
 
 import uniremote.core.model.RemoteCommand
+import uniremote.core.model.TvApp
 import uniremote.core.model.TvBrand
 import uniremote.core.model.TvCapabilities
 import uniremote.core.store.SavedDevice
@@ -18,6 +19,11 @@ interface TvAdapter {
     suspend fun sendCommand(command: RemoteCommand)
     suspend fun sendText(text: String)
 
+    /** Apre un'app con pulsante rapido (Netflix, YouTube, DAZN). */
+    suspend fun launchApp(app: TvApp) {
+        throw unsupportedApp(app, brand.displayName)
+    }
+
     /**
      * Avvia o completa l'associazione.
      * - `pin == null`: avvia il pairing (prompt sulla TV oppure codice mostrato sullo schermo).
@@ -30,6 +36,11 @@ interface TvAdapter {
 
     /** True se l'adattatore può inviare comandi in questo momento. */
     val isConnected: Boolean get() = false
+
+    /** Chiamata quando il collegamento cade dopo essere stato attivo (es. app in background). */
+    var onConnectionLost: (() -> Unit)?
+        get() = null
+        set(@Suppress("UNUSED_PARAMETER") value) {}
 }
 
 /** Adattatori che si completano con un codice mostrato sulla TV. */
@@ -63,3 +74,6 @@ internal fun offline(name: String): TvRemoteException =
 
 internal fun unsupported(command: RemoteCommand, brand: String): TvRemoteException =
     TvRemoteException("Comando $command non supportato da $brand.", ErrorKind.UNSUPPORTED)
+
+internal fun unsupportedApp(app: TvApp, brand: String): TvRemoteException =
+    TvRemoteException("L'apertura di ${app.displayName} non è supportata da $brand.", ErrorKind.UNSUPPORTED)

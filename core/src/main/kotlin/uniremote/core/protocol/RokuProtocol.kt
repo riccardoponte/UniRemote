@@ -1,6 +1,7 @@
 package uniremote.core.protocol
 
 import uniremote.core.model.RemoteCommand
+import uniremote.core.model.TvApp
 import uniremote.core.util.MacAddress
 import java.net.URLEncoder
 
@@ -11,6 +12,15 @@ object RokuProtocol {
     fun deviceInfoUrl(ip: String): String = "http://$ip:$PORT/query/device-info"
 
     fun keypressUrl(ip: String, key: String): String = "http://$ip:$PORT/keypress/$key"
+
+    fun launchUrl(ip: String, channelId: String): String = "http://$ip:$PORT/launch/$channelId"
+
+    /** Canali Roku noti: Netflix 12, YouTube 837, DAZN 158987. */
+    fun channelIdFor(app: TvApp): String = when (app) {
+        TvApp.NETFLIX -> "12"
+        TvApp.YOUTUBE -> "837"
+        TvApp.DAZN -> "158987"
+    }
 
     fun keyFor(command: RemoteCommand): String? = when (command) {
         RemoteCommand.POWER -> "Power"

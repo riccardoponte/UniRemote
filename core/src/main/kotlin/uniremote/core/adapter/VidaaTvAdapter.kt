@@ -14,6 +14,7 @@ import org.eclipse.paho.client.mqttv3.MqttException
 import org.eclipse.paho.client.mqttv3.MqttMessage
 import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence
 import uniremote.core.model.RemoteCommand
+import uniremote.core.model.TvApp
 import uniremote.core.model.TvBrand
 import uniremote.core.model.TvCapabilities
 import uniremote.core.protocol.VidaaProtocol
@@ -43,6 +44,9 @@ class VidaaTvAdapter(initial: SavedDevice, private val config: VidaaClientConfig
         private set
 
     @Volatile
+    override var onConnectionLost: (() -> Unit)? = null
+
+    @Volatile
     override var awaitingPin: Boolean = false
         private set
     override val pinLength: Int = 4
@@ -58,6 +62,7 @@ class VidaaTvAdapter(initial: SavedDevice, private val config: VidaaClientConfig
     private val authResults = Channel<VidaaProtocol.PairingResult>(Channel.UNLIMITED)
     private val stateReceived = Channel<Unit>(Channel.CONFLATED)
     private val tokenReceived = Channel<String>(Channel.UNLIMITED)
+    private val appListReceived = Channel<List<VidaaProtocol.AppEntry>>(Channel.UNLIMITED)
     private val playing = AtomicBoolean(false)
 
     override suspend fun connect() = withContext(Dispatchers.IO) {
@@ -365,7 +370,10 @@ class VidaaTvAdapter(initial: SavedDevice, private val config: VidaaClientConfig
         }
         mqtt.setCallback(object : MqttCallback {
             override fun connectionLost(cause: Throwable?) {
+                if (this@VidaaTvAdapter.client !== mqtt) return
+                val wasConnected = isConnected
                 isConnected = false
+                if (wasConnected) onConnectionLost?.invoke()
             }
 
             override fun messageArrived(topic: String?, message: MqttMessage?) {
@@ -478,6 +486,10 @@ class VidaaTvAdapter(initial: SavedDevice, private val config: VidaaClientConfig
             // Client già autorizzato: la TV risponde a `vidaa_app_connect` con connect_result 1 (nessun PIN).
             leaf == "vidaa_app_connect" -> stateReceived.trySend(Unit)
             leaf == "state" || leaf == "gettvstate" -> stateReceived.trySend(Unit)
+            leaf == "applist" -> {
+                val apps = VidaaProtocol.parseAppList(payload)
+                if (apps.isNotEmpty()) appListReceived.trySend(apps)
+            }
         }
     }
 
@@ -518,6 +530,18 @@ class VidaaTvAdapter(initial: SavedDevice, private val config: VidaaClientConfig
             publish(topic, token)
             if (index != tokens.lastIndex) delay(KEYSTROKE_DELAY_MS)
         }
+    }
+
+    /**
+     * Apre Netflix, YouTube o DAZN. Chiede prima l'elenco app alla TV per usare i campi
+     * esatti dell'app installata (appId/url/storeType); se non risponde usa i valori noti.
+     */
+    override suspend fun launchApp(app: TvApp) = withContext(Dispatchers.IO) {
+        if (!isConnected) throw offline(saved.name)
+        drain(appListReceived)
+        runCatching { publish(VidaaProtocol.topicAppList(clientId), "") }
+        val apps = withTimeoutOrNull(APP_LIST_TIMEOUT_MS) { appListReceived.receive() } ?: emptyList()
+        publish(VidaaProtocol.topicLaunchApp(clientId), VidaaProtocol.launchAppPayload(app, apps))
     }
 
     override suspend fun disconnect() = withContext(Dispatchers.IO) {
@@ -566,5 +590,8 @@ class VidaaTvAdapter(initial: SavedDevice, private val config: VidaaClientConfig
     private companion object {
         /** Pausa tra due caratteri: l'app ufficiale usa ~200 ms per non far perdere tasti alla TV. */
         const val KEYSTROKE_DELAY_MS = 180L
+
+        /** Attesa massima dell'elenco app prima di usare i valori predefiniti. */
+        const val APP_LIST_TIMEOUT_MS = 1_500L
     }
 }

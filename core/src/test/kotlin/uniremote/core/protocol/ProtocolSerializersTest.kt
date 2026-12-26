@@ -11,6 +11,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniremote.core.model.RemoteCommand
+import uniremote.core.model.TvApp
+import uniremote.core.model.TvBrand
+import uniremote.core.model.TvCapabilities
 import uniremote.core.security.TvCertificate
 import java.util.Base64
 
@@ -231,6 +234,35 @@ class ProtocolSerializersTest {
         assertEquals("tok12345", VidaaProtocol.parseToken("""{"accesstoken":"tok12345","refreshtoken":"r"}"""))
         assertNull(VidaaProtocol.parseToken("{}"))
         assertTrue(VidaaProtocol.generateClientId().endsWith("\$normal"))
+    }
+
+    @Test
+    fun appLaunchPayloads() {
+        val netflix = Json.parseToJsonElement(VidaaProtocol.launchAppPayload(TvApp.NETFLIX)).jsonObject
+        assertEquals("netflix", netflix["url"]!!.jsonPrimitive.content)
+        assertEquals("37", netflix["urlType"]!!.jsonPrimitive.content)
+        assertEquals("/remoteapp/tv/ui_service/x/actions/launchapp", VidaaProtocol.topicLaunchApp("x"))
+        assertEquals("/remoteapp/tv/ui_service/x/actions/applist", VidaaProtocol.topicAppList("x"))
+        val entries = VidaaProtocol.parseAppList("""[{"appId":"42","name":"DAZN","url":"dazn_app","urlType":37,"storeType":99}]""")
+        assertEquals(1, entries.size)
+        val dazn = Json.parseToJsonElement(VidaaProtocol.launchAppPayload(TvApp.DAZN, entries)).jsonObject
+        assertEquals("42", dazn["appId"]!!.jsonPrimitive.content)
+        assertEquals("dazn_app", dazn["url"]!!.jsonPrimitive.content)
+        assertEquals("99", dazn["storeType"]!!.jsonPrimitive.content)
+
+        val samsung = Json.parseToJsonElement(SamsungProtocol.launchAppMessage(TvApp.YOUTUBE)).jsonObject
+        assertEquals("ms.channel.emit", samsung["method"]!!.jsonPrimitive.content)
+        val params = samsung["params"]!!.jsonObject
+        assertEquals("ed.apps.launch", params["event"]!!.jsonPrimitive.content)
+        assertEquals("111299001912", params["data"]!!.jsonObject["appId"]!!.jsonPrimitive.content)
+        assertEquals("netflix", LgProtocol.launchAppPayload(TvApp.NETFLIX)["id"]!!.jsonPrimitive.content)
+        assertEquals("dazn", LgProtocol.launchAppPayload(TvApp.DAZN)["id"]!!.jsonPrimitive.content)
+        assertEquals("http://192.168.1.60:8060/launch/12", RokuProtocol.launchUrl("192.168.1.60", RokuProtocol.channelIdFor(TvApp.NETFLIX)))
+        assertTrue(TvCapabilities.forBrand(TvBrand.HISENSE_VIDAA).supportsApp(TvApp.DAZN))
+        assertTrue(TvCapabilities.forBrand(TvBrand.SAMSUNG).supportsApp(TvApp.NETFLIX))
+        assertTrue(TvCapabilities.forBrand(TvBrand.ROKU).supportsApp(TvApp.YOUTUBE))
+        assertFalse(TvCapabilities.forBrand(TvBrand.ANDROID_TV).supportsApp(TvApp.NETFLIX))
+        assertFalse(TvCapabilities.forBrand(TvBrand.DLNA).supportsApp(TvApp.DAZN))
     }
 
     // ------------------------------------------------------------------ DLNA / UPnP RenderingControl

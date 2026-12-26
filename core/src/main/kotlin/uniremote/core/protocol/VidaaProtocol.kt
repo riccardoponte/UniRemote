@@ -1,6 +1,8 @@
 package uniremote.core.protocol
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -9,6 +11,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import uniremote.core.model.RemoteCommand
+import uniremote.core.model.TvApp
 
 /** Protocollo Hisense VIDAA (RemoteNOW): broker MQTT TLS sulla porta 36669. */
 object VidaaProtocol {
@@ -23,6 +26,12 @@ object VidaaProtocol {
 
     /** Tastiera a schermo: un token `Lit_<carattere>` per ogni tasto premuto. */
     fun topicInput(clientId: String): String = topicAction("remote_service", clientId, "input")
+
+    /** Avvio app (payload con name/url, oppure l'entry completa dell'applist). */
+    fun topicLaunchApp(clientId: String): String = topicAction("ui_service", clientId, "launchapp")
+
+    /** Elenco app installate: la TV risponde su `/remoteapp/mobile/<client>/ui_service/data/applist`. */
+    fun topicAppList(clientId: String): String = topicAction("ui_service", clientId, "applist")
 
     /**
      * Token della tastiera a schermo VIDAA: `Lit_<carattere>` per ogni carattere
@@ -43,6 +52,58 @@ object VidaaProtocol {
 
     fun topicGetToken(clientId: String): String = "/remoteapp/tv/platform_service/$clientId/data/gettoken"
 
+    // ------------------------------------------------------------------ Avvio app
+
+    data class AppEntry(
+        val appId: String?,
+        val name: String?,
+        val url: String?,
+        val urlType: Int?,
+        val storeType: Int?,
+    )
+
+    /** Converte la risposta `applist` (array JSON di app) in elenco di voci. */
+    fun parseAppList(payload: String): List<AppEntry> = runCatching {
+        val array = Json.parseToJsonElement(payload) as? JsonArray ?: return emptyList()
+        array.mapNotNull { element ->
+            val obj = element as? JsonObject ?: return@mapNotNull null
+            fun text(key: String): String? = (obj[key] as? JsonPrimitive)?.contentOrNull
+            fun number(key: String): Int? = (obj[key] as? JsonPrimitive)?.let { it.intOrNull ?: it.contentOrNull?.toIntOrNull() }
+            val name = text("name") ?: return@mapNotNull null
+            AppEntry(text("appId"), name, text("url"), number("urlType"), number("storeType"))
+        }
+    }.getOrDefault(emptyList())
+
+    /**
+     * Corpo di `launchapp`. Se l'app è nell'elenco della TV usa i suoi campi
+     * (appId, url, storeType), altrimenti ripiega sui valori noti dell'app.
+     */
+    fun launchAppPayload(app: TvApp, entries: List<AppEntry> = emptyList()): String {
+        val wanted = app.displayName.lowercase()
+        val entry = entries.firstOrNull { it.name?.trim()?.lowercase() == wanted }
+            ?: entries.firstOrNull { it.name?.trim()?.lowercase()?.startsWith(wanted) == true }
+        val name = entry?.name?.trim()?.takeIf { it.isNotEmpty() } ?: app.displayName
+        val url = entry?.url?.takeIf { it.isNotBlank() } ?: when (app) {
+            TvApp.NETFLIX -> "netflix"
+            TvApp.YOUTUBE -> "youtube"
+            TvApp.DAZN -> "dazn"
+        }
+        val appId = entry?.appId?.takeIf { it.isNotBlank() } ?: when (app) {
+            TvApp.NETFLIX -> "1"
+            TvApp.YOUTUBE -> "3"
+            TvApp.DAZN -> null
+        }
+        return buildJsonObject {
+            if (appId != null) put("appId", appId)
+            put("name", name)
+            put("url", url)
+            put("urlType", entry?.urlType ?: 37)
+            put("storeType", entry?.storeType ?: 0)
+            put("appName", name)
+            put("appUrl", url)
+        }.toString()
+    }
+
     fun wildcardTopics(clientId: String): List<String> = listOf(
         "/remoteapp/mobile/broadcast/#",
         "/remoteapp/mobile/$clientId/#",
@@ -59,6 +120,8 @@ object VidaaProtocol {
         "/remoteapp/mobile/$clientId/ui_service/data/authenticationcodeclose",
         "/remoteapp/mobile/$clientId/platform_service/data/tokenissuance",
         "/remoteapp/mobile/$clientId/platform_service/data/gettoken",
+        "/remoteapp/mobile/$clientId/ui_service/data/applist",
+        "/remoteapp/mobile/$clientId/ui_service/data/vidaa_app_connect",
         "/remoteapp/mobile/$clientId/platform_service/data/volume",
         "/remoteapp/mobile/$clientId/platform_service/data/getvolume",
     )

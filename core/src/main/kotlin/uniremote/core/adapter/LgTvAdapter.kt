@@ -13,6 +13,7 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import uniremote.core.model.RemoteCommand
+import uniremote.core.model.TvApp
 import uniremote.core.model.TvBrand
 import uniremote.core.model.TvCapabilities
 import uniremote.core.protocol.LgProtocol
@@ -39,6 +40,9 @@ class LgTvAdapter(initial: SavedDevice) : TvAdapter {
     @Volatile
     override var isConnected: Boolean = false
         private set
+
+    @Volatile
+    override var onConnectionLost: (() -> Unit)? = null
 
     private var client: OkHttpClient? = null
     private var mainSocket: WebSocket? = null
@@ -177,12 +181,15 @@ class LgTvAdapter(initial: SavedDevice) : TvAdapter {
     }
 
     private fun connectionLost() {
-        synchronized(lock) {
-            if (isConnected) isConnected = false
+        val wasConnected = synchronized(lock) {
+            val was = isConnected
+            isConnected = false
+            was
         }
         val error = TvRemoteException("Collegamento con ${saved.name} interrotto.", ErrorKind.TV_OFFLINE)
         pending.values.forEach { it.completeExceptionally(error) }
         pending.clear()
+        if (wasConnected) onConnectionLost?.invoke()
     }
 
     private suspend fun request(uri: String, payload: JsonObject? = null, timeoutMs: Long = 5_000): LgResponse {
@@ -278,6 +285,13 @@ class LgTvAdapter(initial: SavedDevice) : TvAdapter {
         if (text.isEmpty()) return@withContext
         if (!isConnected) throw offline(saved.name)
         request(LgProtocol.URI_INSERT_TEXT, LgProtocol.insertTextPayload(text))
+    }
+
+    override suspend fun launchApp(app: TvApp) {
+        withContext(Dispatchers.IO) {
+            if (!isConnected) throw offline(saved.name)
+            request(LgProtocol.URI_LAUNCH_SETTINGS, LgProtocol.launchAppPayload(app))
+        }
     }
 
     override suspend fun pair(pin: String?) {

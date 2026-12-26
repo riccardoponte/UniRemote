@@ -25,6 +25,9 @@ data class RemoteUiState(
     val pinRequest: PinRequest? = null,
     val isScanning: Boolean = false,
     val isBusy: Boolean = false,
+    /** Spegnimento programmato: istante di scadenza (epoch ms) e minuti mancanti per l'interfaccia. */
+    val sleepTimerEndsAt: Long? = null,
+    val sleepTimerMinutesLeft: Int? = null,
 ) {
     val selectedDevice: TvDevice? get() = devices.firstOrNull { it.id == selectedDeviceId }
     val isConnected: Boolean get() = link == LinkState.CONNECTED

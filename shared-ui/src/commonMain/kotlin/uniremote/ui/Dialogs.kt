@@ -277,6 +277,51 @@ fun TextInputDialog(deviceName: String, onDismiss: () -> Unit, onSend: (String) 
     }
 }
 
+// ------------------------------------------------------------------ spegnimento programmato
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SleepTimerDialog(
+    active: Boolean,
+    activeMinutes: Int?,
+    onDismiss: () -> Unit,
+    onSet: (Int) -> Unit,
+    onCancelTimer: () -> Unit,
+) {
+    UniDialog(
+        onDismiss = onDismiss,
+        title = "Spegnimento programmato",
+        confirmLabel = "Chiudi",
+        onConfirm = onDismiss,
+        dismissLabel = if (active) "Annulla timer" else "Annulla",
+        onDismissClick = { if (active) onCancelTimer() else onDismiss() },
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                text = if (active && activeMinutes != null) {
+                    "La TV si spegnerà tra $activeMinutes min. Scegli un nuovo orario o annulla il timer."
+                } else {
+                    "Scegli tra quanto spegnere la TV. Allo scadere viene inviato il comando Power."
+                },
+                color = UniColors.TextSecondary,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(15, 30, 45, 60, 90, 120).forEach { minutes ->
+                    BrandChip("$minutes min", selected = false) { onSet(minutes) }
+                }
+            }
+            Text(
+                "Tieni l'app aperta in background: se la chiudi, il timer si annulla.",
+                color = UniColors.TextMuted,
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
+            )
+        }
+    }
+}
+
 // ------------------------------------------------------------------ PIN di pairing
 
 @Composable

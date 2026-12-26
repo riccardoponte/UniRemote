@@ -43,6 +43,9 @@ class AndroidTvAdapter(initial: SavedDevice) : TvAdapter, PinPairing {
         private set
 
     @Volatile
+    override var onConnectionLost: (() -> Unit)? = null
+
+    @Volatile
     override var awaitingPin: Boolean = false
         private set
     override val pinLength: Int = 6
@@ -306,7 +309,9 @@ class AndroidTvAdapter(initial: SavedDevice) : TvAdapter, PinPairing {
         } finally {
             if (remoteRunning) {
                 remoteRunning = false
+                val wasConnected = isConnected
                 isConnected = false
+                if (wasConnected) onConnectionLost?.invoke()
             }
         }
     }

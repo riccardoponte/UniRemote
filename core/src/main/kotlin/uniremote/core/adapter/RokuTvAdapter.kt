@@ -6,6 +6,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import uniremote.core.model.RemoteCommand
+import uniremote.core.model.TvApp
 import uniremote.core.model.TvBrand
 import uniremote.core.model.TvCapabilities
 import uniremote.core.protocol.RokuProtocol
@@ -25,6 +26,9 @@ class RokuTvAdapter(initial: SavedDevice) : TvAdapter {
     @Volatile
     override var isConnected: Boolean = false
         private set
+
+    @Volatile
+    override var onConnectionLost: (() -> Unit)? = null
 
     private val http: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(2_500, TimeUnit.MILLISECONDS)
@@ -76,6 +80,11 @@ class RokuTvAdapter(initial: SavedDevice) : TvAdapter {
         }
     }
 
+    override suspend fun launchApp(app: TvApp) = withContext(Dispatchers.IO) {
+        if (!isConnected) throw offline(saved.name)
+        post(RokuProtocol.launchUrl(ip, RokuProtocol.channelIdFor(app)))
+    }
+
     private fun post(url: String) {
         try {
             val request = Request.Builder().url(url).post(ByteArray(0).toRequestBody(null)).build()
@@ -87,7 +96,9 @@ class RokuTvAdapter(initial: SavedDevice) : TvAdapter {
         } catch (e: TvRemoteException) {
             throw e
         } catch (e: IOException) {
+            val wasConnected = isConnected
             isConnected = false
+            if (wasConnected) onConnectionLost?.invoke()
             throw TvRemoteException("Collegamento con ${saved.name} interrotto: ${e.message ?: "errore di rete"}", ErrorKind.TV_OFFLINE, e)
         }
     }

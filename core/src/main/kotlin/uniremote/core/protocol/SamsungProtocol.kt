@@ -10,6 +10,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import uniremote.core.model.RemoteCommand
+import uniremote.core.model.TvApp
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.util.Base64
@@ -77,6 +78,27 @@ object SamsungProtocol {
                 put("DataOfCmd", "base64")
                 put("Option", "false")
                 put("TypeOfRemote", "SendInputString")
+            }
+        }.toString()
+    }
+
+    /** Messaggio per aprire un'app installata (`ed.apps.launch`). */
+    fun launchAppMessage(app: TvApp): String {
+        val appId = when (app) {
+            TvApp.NETFLIX -> "3201907018807"
+            TvApp.YOUTUBE -> "111299001912"
+            TvApp.DAZN -> "3201806016390"
+        }
+        return buildJsonObject {
+            put("method", "ms.channel.emit")
+            putJsonObject("params") {
+                put("event", "ed.apps.launch")
+                put("to", "host")
+                putJsonObject("data") {
+                    put("appId", appId)
+                    put("action_type", "DEEP_LINK")
+                    put("metaTag", "")
+                }
             }
         }.toString()
     }

@@ -6,7 +6,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,6 +26,7 @@ import uniremote.core.adapter.unsupported
 import uniremote.core.discovery.DiscoveryService
 import uniremote.core.discovery.TvDiscovery
 import uniremote.core.model.RemoteCommand
+import uniremote.core.model.TvApp
 import uniremote.core.model.TvBrand
 import uniremote.core.model.TvDevice
 import uniremote.core.protocol.WakeOnLan
@@ -49,9 +53,11 @@ class RemoteController(
     val state: StateFlow<RemoteUiState> = _state.asStateFlow()
 
     private val commandMutex = Mutex()
+    @Volatile
     private var activeAdapter: TvAdapter? = null
     private var connectionJob: Job? = null
     private var scanJob: Job? = null
+    private var sleepJob: Job? = null
     private var discoveredDrafts: List<SavedDevice> = emptyList()
     private var discoveredIds: Set<String> = emptySet()
     private var started = false
@@ -72,10 +78,14 @@ class RemoteController(
         connectionJob?.cancel()
         scanJob?.cancel()
         manualJob?.cancel()
+        sleepJob?.cancel()
+        sleepJob = null
         val adapter = activeAdapter
         activeAdapter = null
+        // Disconnessione sincrona: chiudendo l'app il socket verso la TV va chiuso davvero,
+        // altrimenti la TV tiene occupato l'unico slot telecomando e il client successivo non riceve risposte.
         if (adapter != null) {
-            scope.launch { runCatching { adapter.disconnect() } }
+            runBlocking { runCatching { withTimeoutOrNull(2_000) { adapter.disconnect() } } }
         }
         scope.cancel()
     }
@@ -171,6 +181,7 @@ class RemoteController(
     // ------------------------------------------------------------------ selezione e connessione
 
     fun selectDevice(id: String) {
+        if (_state.value.selectedDeviceId != id) cancelSleepTimer()
         connectionJob?.cancel()
         connectionJob = scope.launch {
             val previous = activeAdapter
@@ -199,6 +210,7 @@ class RemoteController(
                 fail(e.message ?: "Tipo di TV non supportato.")
                 return@launch
             }
+            adapter.onConnectionLost = { onAdapterLost(adapter) }
             activeAdapter = adapter
             try {
                 if (adapterFactory.needsPairing(saved)) {
@@ -421,6 +433,66 @@ class RemoteController(
         }
     }
 
+    /**
+     * Chiamata quando l'app torna in primo piano: riapre il collegamento.
+     * Dopo il background il socket verso la TV può essere scaduto anche se l'app lo crede ancora aperto,
+     * quindi si riparte da una sessione pulita (i token salvati evitano un nuovo PIN).
+     */
+    fun onForeground() {
+        if (!started) return
+        val now = _state.value
+        if (now.pinRequest != null || now.isBusy) return
+        if (now.link == LinkState.CONNECTING || now.link == LinkState.PAIRING) return
+        if (connectionJob?.isActive == true) return
+        val id = now.selectedDeviceId ?: return
+        val device = now.selectedDevice ?: return
+        if (!device.paired) return
+        selectDevice(id)
+    }
+
+    /** Il collegamento è caduto mentre l'app era aperta o in background. */
+    private fun onAdapterLost(adapter: TvAdapter) {
+        if (activeAdapter !== adapter) return
+        _state.update {
+            if (it.link != LinkState.CONNECTED) it
+            else it.copy(link = LinkState.DISCONNECTED, linkDetail = "Collegamento interrotto", error = null)
+        }
+    }
+
+    /** Ricollega subito l'adattatore attivo (senza cambiare schermata) e restituisce true se è pronto. */
+    private suspend fun reconnectInline(adapter: TvAdapter, saved: SavedDevice): Boolean {
+        _state.update {
+            it.copy(link = LinkState.CONNECTING, linkDetail = "Riconnessione in corso…", error = null, notice = null, pinRequest = null)
+        }
+        return try {
+            runCatching { adapter.disconnect() }
+            adapter.connect()
+            onConnected(adapter, saved)
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: TvRemoteException) {
+            adapterFailed(adapter, saved, e)
+            false
+        } catch (e: Exception) {
+            adapterFailed(adapter, saved, TvRemoteException(e.message ?: "Errore imprevisto", ErrorKind.GENERAL, e))
+            false
+        }
+    }
+
+    /**
+     * Garantisce un collegamento attivo prima di un comando. Se il socket è caduto
+     * (tipico dopo il ritorno dal background) prova una riconnessione silenziosa.
+     */
+    private suspend fun readyForCommand(device: TvDevice, adapter: TvAdapter?): Boolean {
+        if (adapter == null) return false
+        val now = _state.value
+        if (adapter.isConnected && now.link == LinkState.CONNECTED) return true
+        if (now.pinRequest != null || now.isBusy || connectionJob?.isActive == true) return false
+        val saved = savedFor(device.id) ?: return false
+        return reconnectInline(adapter, saved)
+    }
+
     // ------------------------------------------------------------------ comandi
 
     fun send(command: RemoteCommand) {
@@ -437,8 +509,10 @@ class RemoteController(
                     handlePower(device, adapter)
                     return@withLock
                 }
-                if (adapter == null || now.link != LinkState.CONNECTED || !adapter.isConnected) {
-                    _state.update { it.copy(error = "La TV non è collegata. Seleziona la TV e riprova.") }
+                if (adapter == null || !readyForCommand(device, adapter)) {
+                    if (_state.value.error == null) {
+                        _state.update { it.copy(error = "La TV non è collegata. Seleziona la TV e riprova.") }
+                    }
                     return@withLock
                 }
                 if (!adapter.capabilities.supports(command)) {
@@ -508,8 +582,10 @@ class RemoteController(
                 val now = _state.value
                 val device = now.selectedDevice ?: return@withLock
                 val adapter = activeAdapter
-                if (adapter == null || now.link != LinkState.CONNECTED || !adapter.isConnected) {
-                    _state.update { it.copy(error = "La TV non è collegata. Seleziona la TV e riprova.") }
+                if (adapter == null || !readyForCommand(device, adapter)) {
+                    if (_state.value.error == null) {
+                        _state.update { it.copy(error = "La TV non è collegata. Seleziona la TV e riprova.") }
+                    }
                     return@withLock
                 }
                 if (!adapter.capabilities.textInput) {
@@ -528,11 +604,116 @@ class RemoteController(
         }
     }
 
+    /** Apre Netflix, YouTube o DAZN sulla TV collegata. */
+    fun launchApp(app: TvApp) {
+        scope.launch {
+            commandMutex.withLock {
+                val now = _state.value
+                val device = now.selectedDevice ?: return@withLock
+                val adapter = activeAdapter
+                if (adapter == null || !readyForCommand(device, adapter)) {
+                    if (_state.value.error == null) {
+                        _state.update { it.copy(error = "La TV non è collegata. Seleziona la TV e riprova.") }
+                    }
+                    return@withLock
+                }
+                if (!adapter.capabilities.supportsApp(app)) {
+                    _state.update { it.copy(error = "${app.displayName} non è disponibile su ${device.brand.displayName}.") }
+                    return@withLock
+                }
+                try {
+                    adapter.launchApp(app)
+                    _state.update { it.copy(notice = "Apro ${app.displayName} su ${device.name}", error = null) }
+                } catch (e: TvRemoteException) {
+                    commandFailed(adapter, e)
+                } catch (e: Exception) {
+                    _state.update { it.copy(error = e.message ?: "Apertura app non riuscita.") }
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ spegnimento programmato
+
+    /** Programma lo spegnimento della TV tra [minutes] minuti (comando Power allo scadere). */
+    fun setSleepTimer(minutes: Int) {
+        if (minutes <= 0) return
+        sleepJob?.cancel()
+        val endsAt = System.currentTimeMillis() + minutes * 60_000L
+        _state.update {
+            it.copy(
+                sleepTimerEndsAt = endsAt,
+                sleepTimerMinutesLeft = minutes,
+                notice = "Spegnimento programmato tra $minutes min",
+                error = null,
+            )
+        }
+        sleepJob = scope.launch {
+            while (true) {
+                val remaining = endsAt - System.currentTimeMillis()
+                if (remaining <= 0) break
+                val left = ((remaining + 59_999) / 60_000).toInt().coerceAtLeast(1)
+                _state.update { state ->
+                    if (state.sleepTimerEndsAt == endsAt) state.copy(sleepTimerMinutesLeft = left) else state
+                }
+                delay(minOf(remaining, 15_000L))
+            }
+            if (_state.value.sleepTimerEndsAt == endsAt) fireSleepTimer()
+        }
+    }
+
+    fun cancelSleepTimer() {
+        val wasActive = _state.value.sleepTimerEndsAt != null
+        sleepJob?.cancel()
+        sleepJob = null
+        _state.update {
+            it.copy(
+                sleepTimerEndsAt = null,
+                sleepTimerMinutesLeft = null,
+                notice = if (wasActive) "Spegnimento programmato annullato" else it.notice,
+            )
+        }
+    }
+
+    private suspend fun fireSleepTimer() {
+        _state.update {
+            it.copy(sleepTimerEndsAt = null, sleepTimerMinutesLeft = null, notice = "Spegnimento programmato: spengo la TV…", error = null)
+        }
+        commandMutex.withLock {
+            val now = _state.value
+            val device = now.selectedDevice
+            val adapter = activeAdapter
+            if (device == null || adapter == null) {
+                _state.update { it.copy(error = "Spegnimento programmato non riuscito: nessuna TV selezionata.") }
+                return@withLock
+            }
+            if (!readyForCommand(device, adapter)) {
+                if (_state.value.error == null) {
+                    _state.update { it.copy(error = "Spegnimento programmato non riuscito: TV non collegata.") }
+                }
+                return@withLock
+            }
+            if (!adapter.capabilities.supports(RemoteCommand.POWER)) {
+                _state.update { it.copy(error = "Spegnimento non supportato su ${device.brand.displayName}.") }
+                return@withLock
+            }
+            try {
+                adapter.sendCommand(RemoteCommand.POWER)
+                _state.update { it.copy(notice = "TV spenta (spegnimento programmato).", error = null) }
+            } catch (e: TvRemoteException) {
+                commandFailed(adapter, e)
+            } catch (e: Exception) {
+                _state.update { it.copy(error = e.message ?: "Spegnimento programmato non riuscito.") }
+            }
+        }
+    }
+
     // ------------------------------------------------------------------ azioni UI
 
     fun forgetDevice(id: String) {
         val wasSelected = _state.value.selectedDeviceId == id
         if (wasSelected) {
+            cancelSleepTimer()
             connectionJob?.cancel()
             scope.launch {
                 val adapter = activeAdapter

@@ -10,8 +10,8 @@ Kotlin + Gradle (Kotlin DSL, Version Catalog) + Compose Multiplatform: un solo c
 | Modulo | Tipo | Contenuto |
 |---|---|---|
 | `:core` | Kotlin JVM | Modelli, `RemoteCommand`, `TvAdapter`, discovery (SSDP, mDNS/JmDNS, probe porte), parser SSDP/XML UPnP, serializzatori dei protocolli, TLS pinnato per IP, Wake-on-LAN, persistenza JSON, `RemoteController` (StateFlow) |
-| `:shared-ui` | Compose Multiplatform (Android + Desktop) | Tema scuro monocromatico, schermata telecomando, D-pad, volume/canali, riga rapida, dialoghi (TV, IP manuale, testo, PIN) |
-| `:androidApp` | App Android | `ComponentActivity`, permessi, `WifiManager.MulticastLock` solo durante la discovery, APK release |
+| `:shared-ui` | Compose Multiplatform (Android + Desktop) | Tema scuro monocromatico, schermata telecomando, D-pad, volume/canali, riga rapida, app rapide (Netflix, YouTube, DAZN), timer di spegnimento, dialoghi (TV, IP manuale, testo, PIN, timer) |
+| `:androidApp` | App Android | `ComponentActivity`, permessi, `WifiManager.MulticastLock` solo durante la discovery, Wi-Fi lock mentre è collegata, APK release |
 | `:desktopApp` | App desktop JVM | `Window` 360×720 ridimensionabile, scorciatoie da tastiera, packaging nativo |
 
 Versioni (in `gradle/libs.versions.toml`): Kotlin 2.2.20, Android Gradle Plugin 8.13.0, Compose Multiplatform 1.9.0, Gradle 8.14.3, OkHttp 4.12.0, JmDNS 3.5.12, Paho MQTT 1.2.5, BouncyCastle 1.83, kotlinx-coroutines 1.10.2, kotlinx-serialization 1.9.0.
@@ -99,6 +99,17 @@ In alternativa variabili d'ambiente: `UNIREMOTE_KEYSTORE_FILE`, `UNIREMOTE_KEYST
 
 Con il dialogo PIN aperto: `Esc` annulla. Con il dialogo testo aperto le scorciatoie sono sospese.
 
+## App rapide, spegnimento programmato e riconnessione
+
+- **App rapide**: sotto la riga rapida ci sono i pulsanti **Netflix**, **YouTube**, **DAZN**. Sono attivi solo se la TV collegata li supporta:
+  - Hisense VIDAA: `applist` per leggere i dati dell'app installata, poi `launchapp` con `appId`, `name`, `url`, `urlType`, `storeType`; se l'elenco non risponde usa i valori noti (`netflix`, `youtube`, `dazn`).
+  - Samsung: `ms.channel.emit` con evento `ed.apps.launch` e app id Tizen (Netflix `3201907018807`, YouTube `111299001912`, DAZN `3201806016390`).
+  - LG: `ssap://system.launcher/launch` con id `netflix`, `youtube.leanback.v4`, `dazn`.
+  - Roku: `POST /launch/12` (Netflix), `/launch/837` (YouTube), `/launch/158987` (DAZN).
+  - Android TV e DLNA: pulsanti disattivati.
+- **Spegnimento programmato**: pulsante in fondo alla schermata, con preset 15/30/45/60/90/120 minuti. Allo scadere l'app invia il comando Power alla TV; mostra i minuti rimanenti e si annulla dal dialogo (o cambiando TV). Su Android funziona anche con l'app in background finché il processo resta attivo (Wi-Fi lock e CPU attiva durante il timer); se si chiude forzatamente l'app, il timer si annulla.
+- **Riconnessione automatica**: quando l'app viene chiusa il socket verso la TV viene chiuso in modo pulito (libera l'unico slot telecomando, soprattutto su Hisense VIDAA); al ritorno in primo piano l'app riapre il collegamento e, se un comando parte con il collegamento caduto, prova prima a ricollegarsi. Su Android il Wi-Fi resta attivo mentre la TV è collegata.
+
 ## Discovery
 
 - **SSDP**: `M-SEARCH` UDP a `239.255.255.250:1900` con `ST` `ssdp:all`, `roku:ecp`, `urn:schemas-upnp-org:device:MediaRenderer:1`; parsing di `LOCATION`, `ST`, `USN`, `SERVER`; download e parsing dell'XML di descrizione UPnP.
@@ -112,14 +123,14 @@ Con il dialogo PIN aperto: `Esc` annulla. Con il dialogo testo aperto le scorcia
 ### Samsung (Tizen 2016+) — WebSocket 8002
 1. Selezionare la TV: parte `wss://<ip>:8002/api/v2/channels/samsung.remote.control?name=<base64>`.
 2. Sulla TV compare la richiesta di consentire il dispositivo: premere **Consenti**.
-3. La TV invia il `token` (evento `ms.channel.connect`): viene salvato e riusato. Comandi: `ms.remote.control` con `KEY_*` (`KEY_VOLUP`, `KEY_MUTE`, `KEY_ENTER`, `KEY_RETURN`, `KEY_HOME`, `KEY_POWER`…). Testo: `SendInputString` in Base64.
+3. La TV invia il `token` (evento `ms.channel.connect`): viene salvato e riusato. Comandi: `ms.remote.control` con `KEY_*` (`KEY_VOLUP`, `KEY_MUTE`, `KEY_ENTER`, `KEY_RETURN`, `KEY_HOME`, `KEY_POWER`…). Testo: `SendInputString` in Base64. App: `ed.apps.launch`.
 4. Se il token non è più valido l'app riprova senza token e la TV mostra di nuovo la richiesta.
 
 ### LG (webOS) — WebSocket 3000/3001
 1. Selezionare la TV: invio di `register` (`pairingType: PROMPT`) sulla 3000, fallback 3001.
 2. Sulla TV premere **Accetta**: la TV restituisce la `client-key`, salvata e riusata.
 3. Volume, mute, canali, play/pausa, stop, rew/ff, power (`ssap://system/turnOff`), impostazioni e testo (`ssap://com.webos.service.ime/insertText`) via SSAP; Source scorre gli ingressi di `getExternalInputList`/`switchInput`.
-4. D-pad, OK, Back, Home, Menu passano dal socket secondario di `ssap://com.webos.service.networkinput/getPointerInputSocket`.
+4. D-pad, OK, Back, Home, Menu passano dal socket secondario di `ssap://com.webos.service.networkinput/getPointerInputSocket`. App: `ssap://system.launcher/launch` con l'id dell'app.
 
 ### Android TV / Google TV (Sony, TCL, Philips, Hisense Android, Chromecast Google TV) — Remote v2
 1. Alla prima associazione l'app genera una coppia RSA 2048 autofirmata (salvata in `devices.json`).
@@ -133,7 +144,8 @@ Con il dialogo PIN aperto: `Esc` annulla. Con il dialogo testo aperto le scorcia
 2. Avvio associazione: `gettvstate`, poi `vidaa_app_connect`; la TV mostra un **PIN di 4 cifre**.
 3. Il PIN viene inviato come `{"authNum":"1234"}` sul topic `…/ui_service/<client>/actions/authenticationcode`; la TV risponde `result: 1`. Dopo il pairing il client viene riconosciuto dal suo client id (`<mac>$normal`).
 4. Tasti: stringa chiave (`KEY_POWER`, `KEY_VOLUMEUP`, `KEY_VOLUMEDOWN`, `KEY_MUTE`, `KEY_CHANNELUP`, `KEY_CHANNELDOWN`, `KEY_OK`, `KEY_RETURNS` = back, `KEY_HOME`, `KEY_INPUT`, `KEY_PLAY`/`KEY_PAUSE`, `KEY_STOP`, `KEY_BACKS`, `KEY_FORWARDS`) pubblicata su `/remoteapp/tv/remote_service/<client>/actions/sendkey`. Testo: per ogni carattere viene pubblicato `Lit_<carattere>` (`Lit_SPACE` per lo spazio, `Lit_BACKSPACE` per cancellare) su `/remoteapp/tv/remote_service/<client>/actions/input`, con una pausa di 180 ms tra i caratteri; il testo va in un campo di testo già selezionato sulla TV (tastiera a schermo visibile).
-5. **Connessione automatica**: l'app prova in ordine i profili usati dai firmware VIDAA: `modern` e `middle` (credenziali dinamiche derivate dall'orologio della TV letto dall'header HTTP `Date` della descrizione UPnP, porte 18400/38400), `remotenow` e infine `legacy` (credenziali statiche). Per i profili dinamici usa il certificato client dell'app «VIDAA Smart TV» (`CN=VidaaAppAndroidV01`, estratto da `res/raw/client_mobile_android.p12` dell'APK ufficiale `com.universal.remote.multi`), per `legacy` il certificato RemoteNOW (`CN=remoteclientmobile`). Client id e username seguono il formato esatto dell'app ufficiale (`<mac>$his$<6 caratteri>_vidaacommon_001` e `his$<valore>`). Se `gettvstate` non risponde (firmware 09.60), l'app usa `vidaa_app_connect` per far comparire il PIN; la risposta `vidaa_app_connect` con `connect_result: 1` indica un client già autorizzato (nessun PIN). Dopo il PIN la TV rilascia `accesstoken` e `refreshtoken` (topic `tokenissuance`): il collegamento associato usa il token come password, lo rinnova con `gettoken` e lo salva in `devices.json`. Il PIN viene inviato come stringa, così gli zeri iniziali non si perdono. Il profilo che funziona viene salvato nella TV. Entrambi i certificati sono inclusi nell'app e presentati solo verso l'IP della TV. Per usare un certificato diverso creare `vidaa.json` nella cartella dati:
+5. **App**: la TV riceve `applist`, risponde su `/remoteapp/mobile/<client>/ui_service/data/applist`, poi l'app pubblica `launchapp` con i campi dell'app trovata (`appId`, `name`, `url`, `urlType`, `storeType`).
+6. **Connessione automatica**: l'app prova in ordine i profili usati dai firmware VIDAA: `modern` e `middle` (credenziali dinamiche derivate dall'orologio della TV letto dall'header HTTP `Date` della descrizione UPnP, porte 18400/38400), `remotenow` e infine `legacy` (credenziali statiche). Per i profili dinamici usa il certificato client dell'app «VIDAA Smart TV» (`CN=VidaaAppAndroidV01`, estratto da `res/raw/client_mobile_android.p12` dell'APK ufficiale `com.universal.remote.multi`), per `legacy` il certificato RemoteNOW (`CN=remoteclientmobile`). Client id e username seguono il formato esatto dell'app ufficiale (`<mac>$his$<6 caratteri>_vidaacommon_001` e `his$<valore>`). Se `gettvstate` non risponde (firmware 09.60), l'app usa `vidaa_app_connect` per far comparire il PIN; la risposta `vidaa_app_connect` con `connect_result: 1` indica un client già autorizzato (nessun PIN). Dopo il PIN la TV rilascia `accesstoken` e `refreshtoken` (topic `tokenissuance`): il collegamento associato usa il token come password, lo rinnova con `gettoken` e lo salva in `devices.json`. Il PIN viene inviato come stringa, così gli zeri iniziali non si perdono. Il profilo che funziona viene salvato nella TV. Entrambi i certificati sono inclusi nell'app e presentati solo verso l'IP della TV. Per usare un certificato diverso creare `vidaa.json` nella cartella dati:
    ```json
    {
      "useTls": true,
@@ -150,7 +162,7 @@ Con il dialogo PIN aperto: `Esc` annulla. Con il dialogo testo aperto le scorcia
 
 ### Roku (ECP) — HTTP 8060
 1. Sulla TV: `Impostazioni > Sistema > Avanzate > Controllo tramite app mobile > Accesso alla rete: Abilitato` (i nomi possono variare).
-2. Inserire l'IP o attendere la scansione. Comandi: `POST /keypress/VolumeUp`, `VolumeDown`, `VolumeMute`, `Home`, `Back`, `Select`, `Up/Down/Left/Right`, `ChannelUp/Down`, `Play`, `Rev`, `Fwd`, `Power`. Testo: `Lit_<carattere>` per ogni carattere.
+2. Inserire l'IP o attendere la scansione. Comandi: `POST /keypress/VolumeUp`, `VolumeDown`, `VolumeMute`, `Home`, `Back`, `Select`, `Up/Down/Left/Right`, `ChannelUp/Down`, `Play`, `Rev`, `Fwd`, `Power`. Testo: `Lit_<carattere>` per ogni carattere. App: `POST /launch/<canale>` (Netflix 12, YouTube 837, DAZN 158987).
 3. Nome, modello, seriale e MAC (`wifi-mac`) vengono letti da `GET /query/device-info` e salvati.
 
 ### DLNA / UPnP RenderingControl (fallback universale)
@@ -165,7 +177,7 @@ Con il dialogo PIN aperto: `Esc` annulla. Con il dialogo testo aperto le scorcia
 
 - Nessuna verifica TLS globale disattivata. Per ogni TV viene creato un `SSLContext` dedicato con `PinnedIpTrustManager` (`X509ExtendedTrustManager`): il certificato autofirmato è accettato **solo** se il socket TLS è connesso esattamente all'IP della TV selezionata; ogni altra verifica (senza socket, su `SSLEngine`, verso altri IP/hostname) è rifiutata con `CertificateException`.
 - Il traffico HTTP in chiaro (Roku 8060, descrizioni UPnP, SOAP DLNA) è limitato alla rete locale; su Android è abilitato `usesCleartextTraffic` perché necessario a questi protocolli.
-- Permessi Android: `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE`, `CHANGE_WIFI_MULTICAST_STATE`. Nessun permesso di localizzazione.
+- Permessi Android: `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE`, `CHANGE_WIFI_MULTICAST_STATE`, `WAKE_LOCK` (solo durante lo spegnimento programmato). Nessun permesso di localizzazione.
 
 ## Limiti noti (firmware e protocolli)
 
@@ -178,6 +190,8 @@ Con il dialogo PIN aperto: `Esc` annulla. Con il dialogo testo aperto le scorcia
 - **Wake-on-LAN**: funziona solo con TV con WoL attivo, cavo o Wi-Fi che lo supportano, e MAC corretto. Android 10+ non permette di leggere il MAC di altri dispositivi: per Samsung/LG/Android TV va inserito manualmente alla prima aggiunta.
 - **Rete**: telefono/PC e TV devono stare sulla stessa subnet; reti con isolamento client (guest Wi-Fi, VLAN) bloccano SSDP/mDNS e le porte dirette. Su Android il ``MulticastLock`` è attivo solo durante la scansione.
 - **Testo**: non disponibile su DLNA. Su Hisense VIDAA il testo viene digitato nel campo selezionato sulla TV, un carattere alla volta: prima va toccato il campo (così compare la tastiera a schermo), poi si preme «Testo» nell'app.
+- **App rapide**: non disponibili su Android TV e DLNA. I pulsanti dipendono dall'app installata sulla TV e dalla regione: se un'app non c'è, la TV può ignorare il comando o mostrare un errore. Su Hisense VIDAA l'apertura usa l'elenco app della TV; se l'elenco non risponde prova i valori noti (`netflix`, `youtube`, `dazn`). Su Samsung gli app id possono variare tra modelli e firmware.
+- **Spegnimento programmato**: usa il comando Power, quindi la TV deve accettarlo da telecomando (su Hisense accende solo con Wake-on-LAN ma si spegne normalmente). Il timer è gestito dall'app: se il processo viene chiuso forzatamente (swipe via dall'elenco app) il timer si perde.
 
 ## Test
 
@@ -185,7 +199,7 @@ Con il dialogo PIN aperto: `Esc` annulla. Con il dialogo testo aperto le scorcia
 
 - `SsdpParserTest`: parsing risposte M-SEARCH/NOTIFY, header, UUID, costruzione M-SEARCH.
 - `UpnpXmlTest`: descrizione UPnP con `RenderingControl`, blocco `modelDescription` VIDAA, risoluzione `controlURL`, XML con entità/CDATA/self-closing, rifiuto XXE/DTD, `device-info` Roku.
-- `ProtocolSerializersTest`: payload Samsung (URL, tasti, JSON, Base64, eventi/token), LG (register, client-key vecchi/nuovi formati, SSAP, pointer socket), Roku (tasti, URL, testo), VIDAA (topic, PIN, token, tasti), DLNA RenderingControl (SOAP `SetVolume`/`GetVolume`/`SetMute`/`GetMute`, risposte), Wake-on-LAN (magic packet), Android TV Remote v2 (pairing, secret, messaggi protobuf, keycode, framing).
+- `ProtocolSerializersTest`: payload Samsung (URL, tasti, JSON, Base64, eventi/token, avvio app), LG (register, client-key vecchi/nuovi formati, SSAP, pointer socket, avvio app), Roku (tasti, URL, testo, avvio app), VIDAA (topic, PIN, token, tasti, testo, avvio app), DLNA RenderingControl (SOAP `SetVolume`/`GetVolume`/`SetMute`/`GetMute`, risposte), Wake-on-LAN (magic packet), Android TV Remote v2 (pairing, secret, messaggi protobuf, keycode, framing).
 - `DeviceRepositoryTest`: persistenza JSON di dispositivi, token, chiavi, ultimo dispositivo usato, rimozione, file corrotto, configurazione `vidaa.json`, fusione discovery/salvati.
 - `VidaaAuthTest`: credenziali dinamiche VIDAA verificate su valori catturati dall'app ufficiale (`libmqttcrypt.so`), profili MIDDLE/RemoteNow/legacy, MAC stabile del client, parsing dell'header HTTP `Date`, PIN numerico.
 - `VidaaDefaultsTest`: i certificati client VIDAA inclusi si caricano e corrispondono alla propria chiave.

@@ -12,6 +12,7 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import uniremote.core.model.RemoteCommand
+import uniremote.core.model.TvApp
 import uniremote.core.model.TvBrand
 import uniremote.core.model.TvCapabilities
 import uniremote.core.protocol.SamsungProtocol
@@ -34,6 +35,9 @@ class SamsungTvAdapter(initial: SavedDevice) : TvAdapter {
     @Volatile
     override var isConnected: Boolean = false
         private set
+
+    @Volatile
+    override var onConnectionLost: (() -> Unit)? = null
 
     private var client: OkHttpClient? = null
     private var webSocket: WebSocket? = null
@@ -123,12 +127,15 @@ class SamsungTvAdapter(initial: SavedDevice) : TvAdapter {
     }
 
     private fun markClosed(webSocket: WebSocket) {
-        synchronized(stateLock) {
+        val lost = synchronized(stateLock) {
             if (watchSocket === webSocket) {
+                val wasConnected = isConnected
                 watchSocket = null
                 isConnected = false
-            }
+                wasConnected
+            } else false
         }
+        if (lost) onConnectionLost?.invoke()
     }
 
     override suspend fun sendCommand(command: RemoteCommand) = withContext(Dispatchers.IO) {
@@ -139,6 +146,10 @@ class SamsungTvAdapter(initial: SavedDevice) : TvAdapter {
     override suspend fun sendText(text: String) = withContext(Dispatchers.IO) {
         if (text.isEmpty()) return@withContext
         sendRaw(SamsungProtocol.textMessage(text))
+    }
+
+    override suspend fun launchApp(app: TvApp) = withContext(Dispatchers.IO) {
+        sendRaw(SamsungProtocol.launchAppMessage(app))
     }
 
     private fun sendRaw(payload: String) {
