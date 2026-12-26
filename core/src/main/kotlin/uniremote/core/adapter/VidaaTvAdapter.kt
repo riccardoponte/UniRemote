@@ -87,6 +87,27 @@ class VidaaTvAdapter(initial: SavedDevice, private val config: VidaaClientConfig
                 }
                 else -> {
                     if (sawAuth) continue
+                    // Firmware 2024+: `gettvstate` non risponde; il PIN compare solo dopo `vidaa_app_connect`.
+                    if (attempt == 0) {
+                        publishAction("ui_service", "vidaa_app_connect", VidaaProtocol.appConnectPayload())
+                        val second = withTimeoutOrNull(6_000) {
+                            kotlinx.coroutines.selects.select<Int> {
+                                authRequested.onReceive { 1 }
+                                stateReceived.onReceive { 2 }
+                            }
+                        }
+                        if (second == 2) {
+                            isConnected = true
+                            saved = saved.copy(paired = true)
+                            return@withContext
+                        }
+                        if (second == 1) {
+                            throw TvRemoteException(
+                                "La TV richiede il PIN di associazione (4 cifre mostrate sullo schermo).",
+                                ErrorKind.PAIRING_REQUIRED,
+                            )
+                        }
+                    }
                     // Nessuna risposta: TV spenta, oppure occupata da un altro telecomando.
                     throw TvRemoteException(
                         "La TV Hisense non ha risposto. Controlla che sia accesa e scollega altre app telecomando.",
@@ -159,10 +180,16 @@ class VidaaTvAdapter(initial: SavedDevice, private val config: VidaaClientConfig
         val result = withTimeoutOrNull(6_000) { authResults.receive() }
             ?: throw TvRemoteException("La TV non ha risposto alla verifica del PIN.", ErrorKind.TIMEOUT)
         if (!result.ok) {
-            throw TvRemoteException(result.info ?: "PIN non accettato dalla TV. Controlla il codice e riprova.", ErrorKind.INVALID_PIN)
+            val msg = if (result.info?.contains("authNum", ignoreCase = true) == true) {
+                "PIN non accettato o scaduto: il codice dura circa 30 secondi. Riprova."
+            } else {
+                result.info ?: "PIN non accettato dalla TV. Controlla il codice e riprova."
+            }
+            throw TvRemoteException(msg, ErrorKind.INVALID_PIN)
         }
         awaitingPin = false
         saved = saved.copy(paired = true)
+        runCatching { publishAction("ui_service", "authenticationcodeclose", VidaaProtocol.authClosePayload()) }
         // Firmware più recenti rilasciano una coppia di token: li chiediamo senza bloccare il pairing.
         runCatching { publish(VidaaProtocol.topicGetToken(clientId), VidaaProtocol.tokenRequestPayload()) }
     }
@@ -355,6 +382,8 @@ class VidaaTvAdapter(initial: SavedDevice, private val config: VidaaClientConfig
             leaf == "gettoken" || leaf == "tokenissuance" -> {
                 VidaaProtocol.parseToken(payload)?.let { token -> saved = saved.copy(token = token) }
             }
+            // Client già autorizzato: la TV risponde a `vidaa_app_connect` con connect_result 1 (nessun PIN).
+            leaf == "vidaa_app_connect" -> stateReceived.trySend(Unit)
             leaf == "state" || leaf == "gettvstate" -> stateReceived.trySend(Unit)
         }
     }
@@ -412,7 +441,7 @@ class VidaaTvAdapter(initial: SavedDevice, private val config: VidaaClientConfig
         val cause = e.cause ?: e
         if (cause is javax.net.ssl.SSLException || e.cause is javax.net.ssl.SSLException) {
             return TvRemoteException(
-                "Handshake TLS rifiutato dalla TV anche con il certificato client VIDAA predefinito. Sui firmware 2024+ la TV accetta solo il certificato dell'app VIDAA Smart TV: esporta certificato e chiave e indica clientCertPemPath e clientKeyPemPath in vidaa.json (vedi README).",
+                "Handshake TLS rifiutato dalla TV. Controlla che la TV sia accesa e raggiungibile; se il problema resta indica certificato e chiave con clientCertPemPath e clientKeyPemPath in vidaa.json (vedi README).",
                 ErrorKind.AUTH_FAILED,
                 e,
             )
@@ -421,7 +450,7 @@ class VidaaTvAdapter(initial: SavedDevice, private val config: VidaaClientConfig
             val reason = e.reasonCode
             if (reason == 4 || reason == 5) {
                 return TvRemoteException(
-                    "La TV ha rifiutato le credenziali MQTT (codice $reason). Sui firmware 2024+ servono il certificato client dell'app VIDAA Smart TV e credenziali aggiornate: vedi README (vidaa.json).",
+                    "La TV ha rifiutato le credenziali MQTT (codice $reason). Controlla che la TV sia accesa, che data e ora della TV siano corrette e che nessun'altra app telecomando sia collegata, poi riprova.",
                     ErrorKind.AUTH_FAILED,
                     e,
                 )

@@ -60,27 +60,29 @@ object VidaaProtocol {
 
     /**
      * Credenziali MQTT derivate dall'orologio della TV (secondi epoch) per i firmware 2024+.
+     * Formato dell'app ufficiale: client id `mac$his$<race>_vidaacommon_001`, username `his$<valore>`
+     * (il `$` dopo `his` è obbligatorio, senza la TV risponde codice 5).
      * `modern`: sale MODERN, utente XOR; `middle`: sale STANDARD, utente XOR;
-     * `remotenow`: sale STANDARD, utente `his<ts>`; `legacy`: credenziali statiche.
+     * `remotenow`: sale STANDARD, utente `his$<ts>`; `legacy`: credenziali statiche.
      */
     fun deriveCredentials(mac: String, timestampSeconds: Long, profile: String): Credentials {
         val digest = md5Upper("$CLIENT_ID_PATTERN\$$mac")
-        val clientId = "$mac\$his${digest.take(6)}_vidaacommon_001"
+        val clientId = "$mac\$his\$${digest.take(6)}_vidaacommon_001"
         if (profile == "legacy") return Credentials(clientId, LEGACY_USERNAME, LEGACY_PASSWORD)
         val salt: String
         val user: String
         when (profile) {
             "modern" -> {
                 salt = MODERN_SALT
-                user = "his${timestampSeconds xor XOR_TIMESTAMP_MASK}"
+                user = "his\$${timestampSeconds xor XOR_TIMESTAMP_MASK}"
             }
             "middle" -> {
                 salt = STANDARD_SALT
-                user = "his${timestampSeconds xor XOR_TIMESTAMP_MASK}"
+                user = "his\$${timestampSeconds xor XOR_TIMESTAMP_MASK}"
             }
             else -> {
                 salt = STANDARD_SALT
-                user = "his$timestampSeconds"
+                user = "his\$$timestampSeconds"
             }
         }
         val digitsum = timestampSeconds.toString().sumOf { it - '0' } % 10

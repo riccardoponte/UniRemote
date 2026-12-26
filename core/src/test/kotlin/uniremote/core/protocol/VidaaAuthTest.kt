@@ -14,8 +14,8 @@ class VidaaAuthTest {
     fun modernCredentialsMatchCapturedAppVector() {
         // Valori catturati dal log di libmqttcrypt.so dell'app ufficiale (pyvidaa).
         val c = VidaaProtocol.deriveCredentials("88:b8:0a:41:bb:48", 1785895169L, "modern")
-        assertEquals("88:b8:0a:41:bb:48\$hisC23ED5_vidaacommon_001", c.clientId)
-        assertEquals("his6239759786153422953", c.username)
+        assertEquals("88:b8:0a:41:bb:48\$his\$C23ED5_vidaacommon_001", c.clientId)
+        assertEquals("his\$6239759786153422953", c.username)
         assertEquals("7D5A1D30D1EC5944FE46851B2C3C3AB0", c.password)
     }
 
@@ -23,8 +23,8 @@ class VidaaAuthTest {
     fun middleAndRemoteNowProfilesUseExpectedUsername() {
         val mac = "88:b8:0a:41:bb:48"
         val ts = 1785895169L
-        assertEquals("his6239759786153422953", VidaaProtocol.deriveCredentials(mac, ts, "middle").username)
-        assertEquals("his1785895169", VidaaProtocol.deriveCredentials(mac, ts, "remotenow").username)
+        assertEquals("his\$6239759786153422953", VidaaProtocol.deriveCredentials(mac, ts, "middle").username)
+        assertEquals("his\$1785895169", VidaaProtocol.deriveCredentials(mac, ts, "remotenow").username)
         val rem = VidaaProtocol.deriveCredentials(mac, ts, "remotenow")
         assertEquals(VidaaProtocol.deriveCredentials(mac, ts, "middle").password, rem.password)
         val legacy = VidaaProtocol.deriveCredentials(mac, ts, "legacy")
