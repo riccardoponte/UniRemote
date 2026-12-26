@@ -55,4 +55,13 @@ class VidaaAuthTest {
         assertEquals("\"0421\"", text["authNum"].toString())
         assertNotNull(VidaaProtocol.tokenRequestPayload())
     }
+
+    @Test
+    fun tokenIssuanceAndRefreshPayloads() {
+        val pair = VidaaProtocol.parseTokenPair("""{"accesstoken":"ACC","refreshtoken":"REF","accesstoken_duration_day":2}""")
+        assertEquals("ACC" to "REF", pair)
+        assertNull(VidaaProtocol.parseTokenPair("{\"result\":1}"))
+        val refresh = Json.parseToJsonElement(VidaaProtocol.refreshTokenPayload("REF")).jsonObject
+        assertEquals("REF", refresh["refreshtoken"]!!.jsonPrimitive.content)
+    }
 }

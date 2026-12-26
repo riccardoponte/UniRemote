@@ -342,6 +342,10 @@ class RemoteController(
                 upnpControlUrl = exported.upnpControlUrl ?: base.upnpControlUrl,
                 upnpServiceType = exported.upnpServiceType ?: base.upnpServiceType,
                 vidaaClientId = exported.vidaaClientId ?: base.vidaaClientId,
+                vidaaAuthProfile = exported.vidaaAuthProfile ?: base.vidaaAuthProfile,
+                vidaaClientMac = exported.vidaaClientMac ?: base.vidaaClientMac,
+                vidaaAccessToken = exported.vidaaAccessToken ?: base.vidaaAccessToken,
+                vidaaRefreshToken = exported.vidaaRefreshToken ?: base.vidaaRefreshToken,
                 paired = base.paired || exported.paired,
                 lastVolume = exported.lastVolume ?: base.lastVolume,
             )

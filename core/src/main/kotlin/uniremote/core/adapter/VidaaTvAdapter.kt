@@ -56,6 +56,7 @@ class VidaaTvAdapter(initial: SavedDevice, private val config: VidaaClientConfig
     private val authRequested = Channel<Unit>(Channel.CONFLATED)
     private val authResults = Channel<VidaaProtocol.PairingResult>(Channel.UNLIMITED)
     private val stateReceived = Channel<Unit>(Channel.CONFLATED)
+    private val tokenReceived = Channel<String>(Channel.UNLIMITED)
     private val playing = AtomicBoolean(false)
 
     override suspend fun connect() = withContext(Dispatchers.IO) {
@@ -176,25 +177,99 @@ class VidaaTvAdapter(initial: SavedDevice, private val config: VidaaClientConfig
         if (!clean.matches(Regex("\\d{4}"))) throw TvRemoteException("Il PIN della TV ha 4 cifre.", ErrorKind.INVALID_PIN)
         if (!awaitingPin) throw TvRemoteException("Nessuna associazione in corso.", ErrorKind.PAIRING_REQUIRED)
         drain(authResults)
-        publishAction("ui_service", "authenticationcode", VidaaProtocol.authCodePayload(clean, numeric = authProfile != "legacy"))
-        val result = withTimeoutOrNull(6_000) { authResults.receive() }
-            ?: throw TvRemoteException("La TV non ha risposto alla verifica del PIN.", ErrorKind.TIMEOUT)
-        if (!result.ok) {
-            val msg = if (result.info?.contains("authNum", ignoreCase = true) == true) {
+        // Firmware 09.60: il PIN va inviato come stringa (conserva gli zeri iniziali); altri firmware lo vogliono numero.
+        val payloads = buildList {
+            add(VidaaProtocol.authCodePayload(clean, numeric = false))
+            if (!clean.startsWith("0")) add(VidaaProtocol.authCodePayload(clean, numeric = true))
+        }
+        var result: VidaaProtocol.PairingResult? = null
+        for ((index, payload) in payloads.withIndex()) {
+            publishAction("ui_service", "authenticationcode", payload)
+            result = withTimeoutOrNull(6_000) { authResults.receive() }
+                ?: throw TvRemoteException("La TV non ha risposto alla verifica del PIN.", ErrorKind.TIMEOUT)
+            if (result.ok) break
+            val authNumRejected = result.info?.contains("authNum", ignoreCase = true) == true
+            if (!authNumRejected || index == payloads.lastIndex) break
+        }
+        if (result == null || !result.ok) {
+            val msg = if (result?.info?.contains("authNum", ignoreCase = true) == true) {
                 "PIN non accettato o scaduto: il codice dura circa 30 secondi. Riprova."
             } else {
-                result.info ?: "PIN non accettato dalla TV. Controlla il codice e riprova."
+                result?.info ?: "PIN non accettato dalla TV. Controlla il codice e riprova."
             }
             throw TvRemoteException(msg, ErrorKind.INVALID_PIN)
         }
         awaitingPin = false
         saved = saved.copy(paired = true)
-        runCatching { publishAction("ui_service", "authenticationcodeclose", VidaaProtocol.authClosePayload()) }
-        // Firmware più recenti rilasciano una coppia di token: li chiediamo senza bloccare il pairing.
-        runCatching { publish(VidaaProtocol.topicGetToken(clientId), VidaaProtocol.tokenRequestPayload()) }
+        if (authProfile != "legacy") {
+            // Firmware 2024+: dopo il PIN la TV rilascia accesstoken/refreshtoken. Il collegamento
+            // associato usa il token come password e solo allora riceve stato e comandi.
+            drain(tokenReceived)
+            runCatching { publish(VidaaProtocol.topicGetToken(clientId), VidaaProtocol.tokenRequestPayload()) }
+            runCatching { publishAction("ui_service", "authenticationcodeclose", VidaaProtocol.authClosePayload()) }
+            val access = withTimeoutOrNull(12_000) { tokenReceived.receive() } ?: saved.vidaaAccessToken
+            if (access != null) {
+                reconnectWithToken(clientId, access)
+                return
+            }
+        } else {
+            runCatching { publishAction("ui_service", "authenticationcodeclose", VidaaProtocol.authClosePayload()) }
+        }
     }
 
-    private fun ensureMqttConnected() {
+    private fun closeCurrentClient() {
+        val mqtt = client
+        client = null
+        if (mqtt != null) {
+            runCatching { if (mqtt.isConnected) mqtt.disconnect(500) }
+            runCatching { mqtt.close(true) }
+        }
+    }
+
+    /** Sostituisce la sessione attuale con una nuova autenticata dal token (diritti pieni su stato e comandi). */
+    private fun reconnectWithToken(cid: String, accessToken: String) {
+        closeCurrentClient()
+        val mac = saved.vidaaClientMac ?: VidaaProtocol.stableClientMac(saved.id)
+        val identity = loadVidaaIdentity(modern = true)
+        val profile = authProfile.takeIf { it in VidaaProtocol.AUTH_PROFILES && it != "legacy" } ?: "modern"
+        val clock = fetchTvClock() ?: (System.currentTimeMillis() / 1000)
+        val creds = VidaaProtocol.deriveCredentials(mac, clock, profile)
+        connectAttempt(profile, cid, creds.username, accessToken, identity, protocolVersion = 4, explicitTopicsOnly = true, mac = mac)
+    }
+
+    /** Collega con il token salvato come password. Restituisce false se la TV rifiuta il token (scaduto). */
+    private fun connectWithToken(profile: String, mac: String, token: String, identity: uniremote.core.security.ClientIdentity): Boolean {
+        val clock = fetchTvClock() ?: (System.currentTimeMillis() / 1000)
+        val creds = VidaaProtocol.deriveCredentials(mac, clock, profile)
+        return try {
+            connectAttempt(profile, creds.clientId, creds.username, token, identity, protocolVersion = 4, explicitTopicsOnly = true, mac = mac)
+            true
+        } catch (e: TvRemoteException) {
+            if (e.kind == ErrorKind.AUTH_FAILED) false else throw e
+        }
+    }
+
+    /** Usa il refreshtoken come password, chiede un nuovo accesstoken alla TV e si ricollega con quello. */
+    private suspend fun refreshAccessToken(profile: String, mac: String, refresh: String, identity: uniremote.core.security.ClientIdentity): Boolean {
+        val clock = fetchTvClock() ?: (System.currentTimeMillis() / 1000)
+        val creds = VidaaProtocol.deriveCredentials(mac, clock, profile)
+        try {
+            connectAttempt(profile, creds.clientId, creds.username, refresh, identity, protocolVersion = 4, explicitTopicsOnly = true, mac = mac)
+        } catch (e: TvRemoteException) {
+            if (e.kind == ErrorKind.AUTH_FAILED) return false else throw e
+        }
+        drain(tokenReceived)
+        runCatching { publish(VidaaProtocol.topicGetToken(clientId), VidaaProtocol.refreshTokenPayload(refresh)) }
+        val access = withTimeoutOrNull(6_000) { tokenReceived.receive() }
+        if (access == null) {
+            closeCurrentClient()
+            return false
+        }
+        reconnectWithToken(clientId, access)
+        return true
+    }
+
+    private suspend fun ensureMqttConnected() {
         if (client?.isConnected == true) return
         val customConfig = !config.clientCertPemPath.isNullOrBlank() || !config.clientKeyPemPath.isNullOrBlank() ||
             config.username != VidaaProtocol.LEGACY_USERNAME || config.password != VidaaProtocol.LEGACY_PASSWORD ||
@@ -231,6 +306,17 @@ class VidaaTvAdapter(initial: SavedDevice, private val config: VidaaClientConfig
             }
             try {
                 if (modern) {
+                    // Associata: il token salvato è la password del collegamento.
+                    val access = saved.vidaaAccessToken?.takeIf { it.isNotBlank() }
+                    if (access != null && connectWithToken(profile, mac, access, identity)) return
+                    // Access token scaduto: rinnovo con il refreshtoken.
+                    val refresh = saved.vidaaRefreshToken?.takeIf { it.isNotBlank() }
+                    if (refresh != null && refreshAccessToken(profile, mac, refresh, identity)) return
+                    if (access != null || refresh != null) {
+                        saved = saved.copy(vidaaAccessToken = null, vidaaRefreshToken = null)
+                        drain(tokenReceived)
+                    }
+                    // Non associata (o token non più validi): credenziali dinamiche; la TV chiederà il PIN.
                     val creds = VidaaProtocol.deriveCredentials(mac, clock, profile)
                     connectAttempt(profile, creds.clientId, creds.username, creds.password, identity, protocolVersion = 4, explicitTopicsOnly = true, mac = mac)
                 } else {
@@ -379,7 +465,13 @@ class VidaaTvAdapter(initial: SavedDevice, private val config: VidaaClientConfig
             leaf == "authenticationcodetoast" -> authResults.trySend(
                 VidaaProtocol.PairingResult(false, "La TV è occupata da un altro telecomando: chiudilo e riprova."),
             )
-            leaf == "gettoken" || leaf == "tokenissuance" -> {
+            leaf == "tokenissuance" -> {
+                VidaaProtocol.parseTokenPair(payload)?.let { (access, refresh) ->
+                    saved = saved.copy(vidaaAccessToken = access, vidaaRefreshToken = refresh ?: saved.vidaaRefreshToken)
+                    tokenReceived.trySend(access)
+                }
+            }
+            leaf == "gettoken" -> {
                 VidaaProtocol.parseToken(payload)?.let { token -> saved = saved.copy(token = token) }
             }
             // Client già autorizzato: la TV risponde a `vidaa_app_connect` con connect_result 1 (nessun PIN).

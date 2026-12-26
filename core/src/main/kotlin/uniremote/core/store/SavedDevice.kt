@@ -27,6 +27,9 @@ data class SavedDevice(
     val vidaaClientId: String? = null,
     val vidaaAuthProfile: String? = null,
     val vidaaClientMac: String? = null,
+    // VIDAA firmware 2024+: token rilasciati dopo il PIN (accesstoken = password MQTT, refreshtoken per rinnovarlo)
+    val vidaaAccessToken: String? = null,
+    val vidaaRefreshToken: String? = null,
     val paired: Boolean = false,
     val lastUsedAt: Long = 0L,
     val lastVolume: Int? = null,

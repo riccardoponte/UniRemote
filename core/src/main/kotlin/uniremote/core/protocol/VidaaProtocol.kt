@@ -30,6 +30,7 @@ object VidaaProtocol {
 
     fun explicitTopics(clientId: String): List<String> = listOf(
         "/remoteapp/mobile/broadcast/ui_service/state",
+        "/remoteapp/mobile/broadcast/platform_service/actions/volumechange",
         "/remoteapp/mobile/$clientId/ui_service/data/state",
         "/remoteapp/mobile/$clientId/ui_service/data/gettvstate",
         "/remoteapp/mobile/$clientId/ui_service/data/authentication",
@@ -145,6 +146,20 @@ object VidaaProtocol {
 
     /** Corpo della richiesta token (`gettoken`) usato dopo il pairing. */
     fun tokenRequestPayload(): String = """{"refreshtoken":""}"""
+
+    /** Corpo di `gettoken` per rinnovare l'access token con il refresh token. */
+    fun refreshTokenPayload(refreshToken: String): String = buildJsonObject {
+        put("refreshtoken", refreshToken)
+    }.toString()
+
+    /** Coppia di token rilasciata da `tokenissuance` dopo il PIN: (accesstoken, refreshtoken). */
+    fun parseTokenPair(payload: String): Pair<String, String?>? = runCatching {
+        val obj = Json.parseToJsonElement(payload).jsonObject
+        val access = (obj["accesstoken"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+            ?: error("nessun accesstoken")
+        val refresh = (obj["refreshtoken"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+        access to refresh
+    }.getOrNull()
 
     /** Corpo dell'azione `authenticationcodeclose` (vuoto). */
     fun authClosePayload(): String = ""
