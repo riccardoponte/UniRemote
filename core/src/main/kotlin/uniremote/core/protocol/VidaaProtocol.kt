@@ -21,6 +21,26 @@ object VidaaProtocol {
 
     fun topicSendKey(clientId: String): String = topicAction("remote_service", clientId, "sendkey")
 
+    /** Tastiera a schermo: un token `Lit_<carattere>` per ogni tasto premuto. */
+    fun topicInput(clientId: String): String = topicAction("remote_service", clientId, "input")
+
+    /**
+     * Token della tastiera a schermo VIDAA: `Lit_<carattere>` per ogni carattere
+     * (spazio = `Lit_SPACE`, invio = `Lit_ENTER`, tab = `Lit_TAB`).
+     * La TV non ha un comando per inviare un testo intero: un token per battuta.
+     */
+    fun textTokens(text: String): List<String> = buildList {
+        for (ch in text) {
+            when (ch) {
+                ' ' -> add("Lit_SPACE")
+                '\n' -> add("Lit_ENTER")
+                '\t' -> add("Lit_TAB")
+                '\r' -> Unit
+                else -> add("Lit_$ch")
+            }
+        }
+    }
+
     fun topicGetToken(clientId: String): String = "/remoteapp/tv/platform_service/$clientId/data/gettoken"
 
     fun wildcardTopics(clientId: String): List<String> = listOf(

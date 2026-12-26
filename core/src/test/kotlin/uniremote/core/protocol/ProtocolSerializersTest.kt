@@ -207,6 +207,20 @@ class ProtocolSerializersTest {
     }
 
     @Test
+    fun vidaaTextInputTokens() {
+        val client = "aa:bb:cc:dd:ee:ff\$normal"
+        assertEquals("/remoteapp/tv/remote_service/$client/actions/input", VidaaProtocol.topicInput(client))
+        assertEquals(
+            listOf("Lit_n", "Lit_o", "Lit_m", "Lit_e", "Lit_@", "Lit_m", "Lit_a", "Lit_i", "Lit_l", "Lit_.", "Lit_i", "Lit_t"),
+            VidaaProtocol.textTokens("nome@mail.it"),
+        )
+        assertEquals(listOf("Lit_P", "Lit_a", "Lit_s", "Lit_s", "Lit_SPACE", "Lit_1", "Lit_!"), VidaaProtocol.textTokens("Pass 1!"))
+        assertEquals(listOf("Lit__", "Lit_-"), VidaaProtocol.textTokens("_-"))
+        assertEquals(listOf("Lit_a", "Lit_ENTER", "Lit_b", "Lit_TAB"), VidaaProtocol.textTokens("a\nb\t"))
+        assertTrue(uniremote.core.model.TvCapabilities.forBrand(uniremote.core.model.TvBrand.HISENSE_VIDAA).textInput)
+    }
+
+    @Test
     fun vidaaPairingResultAndTokenParsing() {
         val ok = VidaaProtocol.parseAuthResult("/remoteapp/mobile/x/ui_service/data/authenticationcode", """{"result":1,"info":""}""")
         assertEquals(true, ok?.ok)

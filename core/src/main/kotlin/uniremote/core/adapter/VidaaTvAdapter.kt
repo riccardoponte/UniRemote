@@ -3,6 +3,7 @@ package uniremote.core.adapter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.eclipse.paho.client.mqttv3.IMqttDeliveryToken
@@ -505,8 +506,18 @@ class VidaaTvAdapter(initial: SavedDevice, private val config: VidaaClientConfig
         if (command == RemoteCommand.PLAY_PAUSE) playing.set(!playing.get())
     }
 
-    override suspend fun sendText(text: String) {
-        throw TvRemoteException("L'invio di testo non è disponibile su Hisense VIDAA.", ErrorKind.UNSUPPORTED)
+    /**
+     * Scrive nel campo di testo selezionato sulla TV (tastiera a schermo aperta) con un token
+     * `Lit_<carattere>` per battuta, come l'app ufficiale. La pausa evita che la TV perda caratteri.
+     */
+    override suspend fun sendText(text: String) = withContext(Dispatchers.IO) {
+        if (!isConnected) throw offline(saved.name)
+        val tokens = VidaaProtocol.textTokens(text)
+        val topic = VidaaProtocol.topicInput(clientId)
+        for ((index, token) in tokens.withIndex()) {
+            publish(topic, token)
+            if (index != tokens.lastIndex) delay(KEYSTROKE_DELAY_MS)
+        }
     }
 
     override suspend fun disconnect() = withContext(Dispatchers.IO) {
@@ -550,5 +561,10 @@ class VidaaTvAdapter(initial: SavedDevice, private val config: VidaaClientConfig
             return TvRemoteException("Connessione MQTT alla TV non riuscita (${e.message ?: "codice $reason"}).", ErrorKind.TV_OFFLINE, e)
         }
         return TvRemoteException("Connessione MQTT alla TV non riuscita (${e.message ?: "errore di rete"}).", ErrorKind.TV_OFFLINE, e)
+    }
+
+    private companion object {
+        /** Pausa tra due caratteri: l'app ufficiale usa ~200 ms per non far perdere tasti alla TV. */
+        const val KEYSTROKE_DELAY_MS = 180L
     }
 }

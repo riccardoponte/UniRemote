@@ -22,7 +22,7 @@ data class TvCapabilities(
 
         fun forBrand(brand: TvBrand): TvCapabilities = when (brand) {
             TvBrand.SAMSUNG, TvBrand.LG, TvBrand.ANDROID_TV -> TvCapabilities(FULL, textInput = true, wakeOnLan = true)
-            TvBrand.HISENSE_VIDAA -> TvCapabilities(FULL, textInput = false, wakeOnLan = true)
+            TvBrand.HISENSE_VIDAA -> TvCapabilities(FULL, textInput = true, wakeOnLan = true)
             TvBrand.ROKU -> TvCapabilities(ROKU, textInput = true, wakeOnLan = true)
             TvBrand.DLNA -> TvCapabilities(DLNA, textInput = false, wakeOnLan = false)
             TvBrand.UNKNOWN -> TvCapabilities(emptySet())

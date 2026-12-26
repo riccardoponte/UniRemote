@@ -36,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -85,6 +86,8 @@ private fun UniTextField(
     modifier: Modifier = Modifier,
     placeholder: String? = null,
     keyboardType: KeyboardType = KeyboardType.Text,
+    autoCorrectEnabled: Boolean? = null,
+    capitalization: KeyboardCapitalization = KeyboardCapitalization.None,
 ) {
     OutlinedTextField(
         value = value,
@@ -92,7 +95,11 @@ private fun UniTextField(
         singleLine = true,
         label = { Text(label, fontSize = 12.sp) },
         placeholder = placeholder?.let { { Text(it, color = UniColors.TextMuted, fontSize = 13.sp) } },
-        keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+        keyboardOptions = KeyboardOptions(
+            keyboardType = keyboardType,
+            autoCorrectEnabled = autoCorrectEnabled,
+            capitalization = capitalization,
+        ),
         shape = RoundedCornerShape(12.dp),
         colors = OutlinedTextFieldDefaults.colors(
             focusedTextColor = UniColors.TextPrimary,
@@ -245,14 +252,27 @@ fun TextInputDialog(deviceName: String, onDismiss: () -> Unit, onSend: (String) 
     var text by remember { mutableStateOf("") }
     UniDialog(
         onDismiss = onDismiss,
-        title = "Invia testo",
+        title = "Scrivi sulla TV",
         confirmLabel = "Invia",
         confirmEnabled = text.isNotBlank(),
         onConfirm = { onSend(text) },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Testo da inviare a $deviceName (campo di ricerca o tastiera a schermo).", color = UniColors.TextSecondary, fontSize = 12.sp, lineHeight = 16.sp)
-            UniTextField(text, { text = it }, label = "Testo", placeholder = "Cerca su YouTube…")
+            Text(
+                "Prima tocca il campo da riempire sulla TV (es. email o password, con la tastiera a schermo visibile). Poi scrivi qui: il testo viene digitato in quel campo di $deviceName.",
+                color = UniColors.TextSecondary,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+            )
+            UniTextField(
+                value = text,
+                onValueChange = { text = it },
+                label = "Testo",
+                placeholder = "nome@email.it",
+                keyboardType = KeyboardType.Text,
+                autoCorrectEnabled = false,
+                capitalization = KeyboardCapitalization.None,
+            )
         }
     }
 }
