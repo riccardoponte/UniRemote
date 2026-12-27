@@ -108,7 +108,7 @@ Con il dialogo PIN aperto: `Esc` annulla. Con il dialogo testo aperto le scorcia
   - Roku: `POST /launch/12` (Netflix), `/launch/837` (YouTube), `/launch/158987` (DAZN).
   - Android TV e DLNA: pulsanti disattivati.
 - **Spegnimento programmato**: pulsante in fondo alla schermata, con preset 15/30/45/60/90/120 minuti. Allo scadere l'app invia il comando Power alla TV; mostra i minuti rimanenti e si annulla dal dialogo (o cambiando TV). Su Android funziona anche con l'app in background finché il processo resta attivo (Wi-Fi lock e CPU attiva durante il timer); se si chiude forzatamente l'app, il timer si annulla.
-- **Riconnessione automatica**: quando l'app viene chiusa il socket verso la TV viene chiuso in modo pulito (libera l'unico slot telecomando, soprattutto su Hisense VIDAA); al ritorno in primo piano l'app riapre il collegamento e, se un comando parte con il collegamento caduto, prova prima a ricollegarsi. Su Android il Wi-Fi resta attivo mentre la TV è collegata.
+- **Riconnessione automatica**: quando l'app viene chiusa il socket verso la TV viene chiuso in modo pulito (libera l'unico slot telecomando, soprattutto su Hisense VIDAA); al ritorno in primo piano l'app riapre il collegamento e, se un comando parte con il collegamento caduto, prova prima a ricollegarsi. Se la TV è spenta o non in rete l'app riprova da sola ogni 5 secondi e si ricollega appena torna raggiungibile. Su Android il Wi-Fi resta attivo mentre la TV è collegata.
 
 ## Discovery
 

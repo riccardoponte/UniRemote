@@ -58,6 +58,7 @@ class RemoteController(
     private var connectionJob: Job? = null
     private var scanJob: Job? = null
     private var sleepJob: Job? = null
+    private var retryJob: Job? = null
     private var discoveredDrafts: List<SavedDevice> = emptyList()
     private var discoveredIds: Set<String> = emptySet()
     private var started = false
@@ -80,6 +81,8 @@ class RemoteController(
         manualJob?.cancel()
         sleepJob?.cancel()
         sleepJob = null
+        retryJob?.cancel()
+        retryJob = null
         val adapter = activeAdapter
         activeAdapter = null
         // Disconnessione sincrona: chiudendo l'app il socket verso la TV va chiuso davvero,
@@ -180,15 +183,17 @@ class RemoteController(
 
     // ------------------------------------------------------------------ selezione e connessione
 
-    fun selectDevice(id: String) {
+    fun selectDevice(id: String, silent: Boolean = false) {
         if (_state.value.selectedDeviceId != id) cancelSleepTimer()
+        if (!silent) retryJob?.cancel()
         connectionJob?.cancel()
         connectionJob = scope.launch {
             val previous = activeAdapter
             activeAdapter = null
             if (previous != null) runCatching { previous.disconnect() }
             _state.update {
-                it.copy(
+                if (silent) it.copy(selectedDeviceId = id)
+                else it.copy(
                     selectedDeviceId = id,
                     link = LinkState.CONNECTING,
                     linkDetail = "Connessione in corso…",
@@ -330,6 +335,22 @@ class RemoteController(
                 isBusy = false,
             )
         }
+        // TV spenta o non in rete: riprova da solo, senza toccare l'interfaccia, finché non torna raggiungibile.
+        if (activeAdapter === adapter && (e.kind == ErrorKind.TV_OFFLINE || e.kind == ErrorKind.TIMEOUT)) {
+            scheduleRetry(saved.id, RECONNECT_DELAY_MS)
+        }
+    }
+
+    /** Riprova il collegamento dopo [delayMs] se la TV è ancora disconnessa. */
+    private fun scheduleRetry(deviceId: String, delayMs: Long) {
+        retryJob?.cancel()
+        retryJob = scope.launch {
+            delay(delayMs)
+            val now = _state.value
+            if (now.selectedDeviceId != deviceId || now.pinRequest != null || now.isBusy) return@launch
+            if (now.link != LinkState.DISCONNECTED) return@launch
+            selectDevice(deviceId, silent = true)
+        }
     }
 
     private fun fail(message: String) {
@@ -453,10 +474,16 @@ class RemoteController(
     /** Il collegamento è caduto mentre l'app era aperta o in background. */
     private fun onAdapterLost(adapter: TvAdapter) {
         if (activeAdapter !== adapter) return
+        var lost = false
         _state.update {
             if (it.link != LinkState.CONNECTED) it
-            else it.copy(link = LinkState.DISCONNECTED, linkDetail = "Collegamento interrotto", error = null)
+            else {
+                lost = true
+                it.copy(link = LinkState.DISCONNECTED, linkDetail = "Collegamento interrotto", error = null)
+            }
         }
+        // TV spenta o socket scaduto: riprova in silenzio, così il telecomando torna pronto da solo.
+        if (lost) _state.value.selectedDeviceId?.let { scheduleRetry(it, RECONNECT_DELAY_MS) }
     }
 
     /** Ricollega subito l'adattatore attivo (senza cambiare schermata) e restituisce true se è pronto. */
@@ -714,6 +741,8 @@ class RemoteController(
         val wasSelected = _state.value.selectedDeviceId == id
         if (wasSelected) {
             cancelSleepTimer()
+            retryJob?.cancel()
+            retryJob = null
             connectionJob?.cancel()
             scope.launch {
                 val adapter = activeAdapter
@@ -741,4 +770,9 @@ class RemoteController(
     fun dismissError() = _state.update { it.copy(error = null) }
 
     fun dismissNotice() = _state.update { it.copy(notice = null) }
+
+    private companion object {
+        /** Attesa tra due tentativi automatici quando la TV è spenta o non raggiungibile. */
+        const val RECONNECT_DELAY_MS = 5_000L
+    }
 }

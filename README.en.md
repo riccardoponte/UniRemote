@@ -108,7 +108,7 @@ With the PIN dialog open: `Esc` cancels. With the text dialog open, shortcuts ar
   - Roku: `POST /launch/12` (Netflix), `/launch/837` (YouTube), `/launch/158987` (DAZN).
   - Android TV and DLNA: buttons disabled.
 - **Sleep timer**: button at the bottom of the screen with 15/30/45/60/90/120 minute presets. When it expires the app sends the Power command to the TV; it shows the remaining minutes and can be cancelled from the dialog (or by changing TV). On Android it also works with the app in the background while the process stays alive (Wi-Fi lock and CPU awake during the timer); closing the app by force cancels the timer.
-- **Automatic reconnection**: when the app closes, the socket to the TV is closed cleanly (this frees the single remote slot, especially on Hisense VIDAA); when the app comes back to the foreground it reopens the connection, and if a command starts with a dead connection it tries to reconnect first. On Android Wi-Fi stays awake while the TV is connected.
+- **Automatic reconnection**: when the app closes, the socket to the TV is closed cleanly (this frees the single remote slot, especially on Hisense VIDAA); when the app comes back to the foreground it reopens the connection, and if a command starts with a dead connection it tries to reconnect first. If the TV is off or off the network the app retries by itself every 5 seconds and reconnects as soon as the TV is reachable again. On Android Wi-Fi stays awake while the TV is connected.
 
 ## Discovery
 

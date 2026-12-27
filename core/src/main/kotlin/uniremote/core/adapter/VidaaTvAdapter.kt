@@ -582,9 +582,17 @@ class VidaaTvAdapter(initial: SavedDevice, private val config: VidaaClientConfig
                     e,
                 )
             }
-            return TvRemoteException("Connessione MQTT alla TV non riuscita (${e.message ?: "codice $reason"}).", ErrorKind.TV_OFFLINE, e)
+            return TvRemoteException(
+                "Impossibile raggiungere la TV su $ip: è spenta o non è collegata alla rete Wi-Fi. Accendila: il collegamento riparte da solo.",
+                ErrorKind.TV_OFFLINE,
+                e,
+            )
         }
-        return TvRemoteException("Connessione MQTT alla TV non riuscita (${e.message ?: "errore di rete"}).", ErrorKind.TV_OFFLINE, e)
+        return TvRemoteException(
+            "Impossibile raggiungere la TV su $ip: è spenta o non è collegata alla rete Wi-Fi. Accendila: il collegamento riparte da solo.",
+            ErrorKind.TV_OFFLINE,
+            e,
+        )
     }
 
     private companion object {
