@@ -27,7 +27,6 @@ import uniremote.core.discovery.DiscoveryService
 import uniremote.core.discovery.TvDiscovery
 import uniremote.core.model.RemoteCommand
 import uniremote.core.model.TvApp
-import uniremote.core.model.TvAppInfo
 import uniremote.core.model.TvBrand
 import uniremote.core.model.TvDevice
 import uniremote.core.protocol.WakeOnLan
@@ -58,7 +57,6 @@ class RemoteController(
     private var activeAdapter: TvAdapter? = null
     private var connectionJob: Job? = null
     private var scanJob: Job? = null
-    private var sleepJob: Job? = null
     private var retryJob: Job? = null
     private var discoveredDrafts: List<SavedDevice> = emptyList()
     private var discoveredIds: Set<String> = emptySet()
@@ -80,8 +78,6 @@ class RemoteController(
         connectionJob?.cancel()
         scanJob?.cancel()
         manualJob?.cancel()
-        sleepJob?.cancel()
-        sleepJob = null
         retryJob?.cancel()
         retryJob = null
         val adapter = activeAdapter
@@ -185,7 +181,6 @@ class RemoteController(
     // ------------------------------------------------------------------ selezione e connessione
 
     fun selectDevice(id: String, silent: Boolean = false) {
-        if (_state.value.selectedDeviceId != id) cancelSleepTimer()
         if (!silent) retryJob?.cancel()
         connectionJob?.cancel()
         connectionJob = scope.launch {
@@ -202,10 +197,6 @@ class RemoteController(
                     notice = null,
                     pinRequest = null,
                     isBusy = true,
-                    tvApps = emptyList(),
-                    tvAppsLoading = false,
-                    tvAppsBusy = false,
-                    tvAppsError = null,
                 )
             }
             refreshDevices(selectedId = id)
@@ -702,248 +693,11 @@ class RemoteController(
         }
     }
 
-    // ------------------------------------------------------------------ app sul TV
-
-    /** Chiede alla TV l'elenco delle app installate. */
-    fun loadTvApps() {
-        val now = _state.value
-        val device = now.selectedDevice ?: return
-        val adapter = activeAdapter ?: return
-        if (!adapter.capabilities.appManagement) {
-            _state.update { it.copy(tvAppsError = "La gestione app non è supportata su ${device.brand.displayName}.") }
-            return
-        }
-        if (now.tvAppsLoading) return
-        scope.launch {
-            _state.update { it.copy(tvAppsLoading = true, tvAppsError = null) }
-            commandMutex.withLock {
-                try {
-                    if (!readyForCommand(device, adapter)) {
-                        _state.update { it.copy(tvAppsLoading = false, tvAppsError = it.error ?: "La TV non è collegata.") }
-                        return@withLock
-                    }
-                    val apps = adapter.listApps()
-                    _state.update { it.copy(tvApps = apps, tvAppsLoading = false, tvAppsError = null) }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: TvRemoteException) {
-                    _state.update { it.copy(tvAppsLoading = false, tvAppsError = e.message ?: "Elenco app non disponibile.") }
-                } catch (e: Exception) {
-                    _state.update { it.copy(tvAppsLoading = false, tvAppsError = e.message ?: "Elenco app non disponibile.") }
-                }
-            }
-        }
-    }
-
-    /** Apre un'app presa dall'elenco della TV. */
-    fun openTvApp(app: TvAppInfo) {
-        scope.launch {
-            commandMutex.withLock {
-                val now = _state.value
-                val device = now.selectedDevice ?: return@withLock
-                val adapter = activeAdapter ?: return@withLock
-                if (!readyForCommand(device, adapter)) {
-                    if (_state.value.error == null) {
-                        _state.update { it.copy(error = "La TV non è collegata. Seleziona la TV e riprova.") }
-                    }
-                    return@withLock
-                }
-                try {
-                    adapter.launchAppInfo(app)
-                    _state.update { it.copy(notice = "Apro ${app.name} su ${device.name}", error = null) }
-                } catch (e: TvRemoteException) {
-                    commandFailed(adapter, e)
-                } catch (e: Exception) {
-                    _state.update { it.copy(error = e.message ?: "Apertura app non riuscita.") }
-                }
-            }
-        }
-    }
-
-    /** Tenta di disinstallare un'app dalla TV; il risultato è verificato sull'elenco app. */
-    fun uninstallTvApp(app: TvAppInfo) {
-        scope.launch {
-            commandMutex.withLock {
-                val now = _state.value
-                val device = now.selectedDevice ?: return@withLock
-                val adapter = activeAdapter ?: return@withLock
-                if (!adapter.capabilities.appManagement) {
-                    _state.update { it.copy(tvAppsError = "La gestione app non è supportata su ${device.brand.displayName}.") }
-                    return@withLock
-                }
-                _state.update { it.copy(tvAppsBusy = true, tvAppsError = null) }
-                try {
-                    if (!readyForCommand(device, adapter)) {
-                        _state.update { it.copy(tvAppsBusy = false, tvAppsError = it.error ?: "La TV non è collegata.") }
-                        return@withLock
-                    }
-                    val removed = adapter.uninstallApp(app)
-                    if (removed) {
-                        val apps = runCatching { adapter.listApps() }.getOrNull()
-                        _state.update { state ->
-                            state.copy(
-                                tvAppsBusy = false,
-                                tvApps = apps ?: state.tvApps.filterNot { a -> a.appId == app.appId },
-                                tvAppsError = null,
-                                notice = "«${app.name}» disinstallata dalla TV.",
-                                error = null,
-                            )
-                        }
-                    } else {
-                        _state.update {
-                            it.copy(
-                                tvAppsBusy = false,
-                                tvAppsError = "La TV non ha disinstallato «${app.name}». Probabilmente questo firmware non permette la disinstallazione da remoto.",
-                            )
-                        }
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: TvRemoteException) {
-                    _state.update { it.copy(tvAppsBusy = false, tvAppsError = e.message ?: "Disinstallazione non riuscita.") }
-                } catch (e: Exception) {
-                    _state.update { it.copy(tvAppsBusy = false, tvAppsError = e.message ?: "Disinstallazione non riuscita.") }
-                }
-            }
-        }
-    }
-
-    /** Aggiunge alla home della TV una scorciatoia web (non un'app dello store). */
-    fun installWebApp(name: String, url: String) {
-        val cleanName = name.trim()
-        val cleanUrl = url.trim()
-        if (cleanName.isEmpty() || cleanUrl.isEmpty()) {
-            _state.update { it.copy(tvAppsError = "Servono un nome e un indirizzo web.") }
-            return
-        }
-        scope.launch {
-            commandMutex.withLock {
-                val now = _state.value
-                val device = now.selectedDevice ?: return@withLock
-                val adapter = activeAdapter ?: return@withLock
-                if (!adapter.capabilities.appManagement) {
-                    _state.update { it.copy(tvAppsError = "La gestione app non è supportata su ${device.brand.displayName}.") }
-                    return@withLock
-                }
-                _state.update { it.copy(tvAppsBusy = true, tvAppsError = null) }
-                try {
-                    if (!readyForCommand(device, adapter)) {
-                        _state.update { it.copy(tvAppsBusy = false, tvAppsError = it.error ?: "La TV non è collegata.") }
-                        return@withLock
-                    }
-                    val added = adapter.installWebApp(cleanName, cleanUrl)
-                    val apps = runCatching { adapter.listApps() }.getOrNull()
-                    if (added) {
-                        _state.update { state ->
-                            state.copy(
-                                tvAppsBusy = false,
-                                tvApps = apps ?: state.tvApps,
-                                tvAppsError = null,
-                                notice = "App web «$cleanName» aggiunta alla home della TV.",
-                                error = null,
-                            )
-                        }
-                    } else {
-                        _state.update { state ->
-                            state.copy(
-                                tvAppsBusy = false,
-                                tvApps = apps ?: state.tvApps,
-                                tvAppsError = "La TV non ha aggiunto la scorciatoia «$cleanName». Su questo firmware può servire riavviare la TV; se non compare, il firmware non accetta app web esterne.",
-                            )
-                        }
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: TvRemoteException) {
-                    _state.update { it.copy(tvAppsBusy = false, tvAppsError = e.message ?: "Aggiunta app web non riuscita.") }
-                } catch (e: Exception) {
-                    _state.update { it.copy(tvAppsBusy = false, tvAppsError = e.message ?: "Aggiunta app web non riuscita.") }
-                }
-            }
-        }
-    }
-
-    // ------------------------------------------------------------------ spegnimento programmato
-
-    /** Programma lo spegnimento della TV tra [minutes] minuti (comando Power allo scadere). */
-    fun setSleepTimer(minutes: Int) {
-        if (minutes <= 0) return
-        sleepJob?.cancel()
-        val endsAt = System.currentTimeMillis() + minutes * 60_000L
-        _state.update {
-            it.copy(
-                sleepTimerEndsAt = endsAt,
-                sleepTimerMinutesLeft = minutes,
-                notice = "Spegnimento programmato tra $minutes min",
-                error = null,
-            )
-        }
-        sleepJob = scope.launch {
-            while (true) {
-                val remaining = endsAt - System.currentTimeMillis()
-                if (remaining <= 0) break
-                val left = ((remaining + 59_999) / 60_000).toInt().coerceAtLeast(1)
-                _state.update { state ->
-                    if (state.sleepTimerEndsAt == endsAt) state.copy(sleepTimerMinutesLeft = left) else state
-                }
-                delay(minOf(remaining, 15_000L))
-            }
-            if (_state.value.sleepTimerEndsAt == endsAt) fireSleepTimer()
-        }
-    }
-
-    fun cancelSleepTimer() {
-        val wasActive = _state.value.sleepTimerEndsAt != null
-        sleepJob?.cancel()
-        sleepJob = null
-        _state.update {
-            it.copy(
-                sleepTimerEndsAt = null,
-                sleepTimerMinutesLeft = null,
-                notice = if (wasActive) "Spegnimento programmato annullato" else it.notice,
-            )
-        }
-    }
-
-    private suspend fun fireSleepTimer() {
-        _state.update {
-            it.copy(sleepTimerEndsAt = null, sleepTimerMinutesLeft = null, notice = "Spegnimento programmato: spengo la TV…", error = null)
-        }
-        commandMutex.withLock {
-            val now = _state.value
-            val device = now.selectedDevice
-            val adapter = activeAdapter
-            if (device == null || adapter == null) {
-                _state.update { it.copy(error = "Spegnimento programmato non riuscito: nessuna TV selezionata.") }
-                return@withLock
-            }
-            if (!readyForCommand(device, adapter)) {
-                if (_state.value.error == null) {
-                    _state.update { it.copy(error = "Spegnimento programmato non riuscito: TV non collegata.") }
-                }
-                return@withLock
-            }
-            if (!adapter.capabilities.supports(RemoteCommand.POWER)) {
-                _state.update { it.copy(error = "Spegnimento non supportato su ${device.brand.displayName}.") }
-                return@withLock
-            }
-            try {
-                adapter.sendCommand(RemoteCommand.POWER)
-                _state.update { it.copy(notice = "TV spenta (spegnimento programmato).", error = null) }
-            } catch (e: TvRemoteException) {
-                commandFailed(adapter, e)
-            } catch (e: Exception) {
-                _state.update { it.copy(error = e.message ?: "Spegnimento programmato non riuscito.") }
-            }
-        }
-    }
-
     // ------------------------------------------------------------------ azioni UI
 
     fun forgetDevice(id: String) {
         val wasSelected = _state.value.selectedDeviceId == id
         if (wasSelected) {
-            cancelSleepTimer()
             retryJob?.cancel()
             retryJob = null
             connectionJob?.cancel()

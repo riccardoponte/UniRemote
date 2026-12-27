@@ -61,9 +61,7 @@ fun UniRemoteApp(
     var showPicker by remember { mutableStateOf(false) }
     var showManual by remember { mutableStateOf(false) }
     var showText by remember { mutableStateOf(false) }
-    var showTimer by remember { mutableStateOf(false) }
     var showMore by remember { mutableStateOf(false) }
-    var showApps by remember { mutableStateOf(false) }
     var showWake by remember { mutableStateOf(false) }
 
     LaunchedEffect(showText) { onTextDialogChange(showText) }
@@ -103,11 +101,6 @@ fun UniRemoteApp(
                     onToggle = { showMore = !showMore },
                     onCommand = press,
                     onText = { showText = true },
-                    onTimer = { showTimer = true },
-                    onApps = {
-                        controller.loadTvApps()
-                        showApps = true
-                    },
                     onWake = { showWake = true },
                 )
                 Spacer(Modifier.weight(0.4f))
@@ -146,31 +139,6 @@ fun UniRemoteApp(
                     showText = false
                     controller.sendText(text)
                 },
-            )
-        }
-        if (showTimer) {
-            SleepTimerDialog(
-                active = state.sleepTimerEndsAt != null,
-                activeMinutes = state.sleepTimerMinutesLeft,
-                onDismiss = { showTimer = false },
-                onSet = { minutes ->
-                    showTimer = false
-                    controller.setSleepTimer(minutes)
-                },
-                onCancelTimer = {
-                    showTimer = false
-                    controller.cancelSleepTimer()
-                },
-            )
-        }
-        if (showApps) {
-            TvAppsDialog(
-                state = state,
-                onDismiss = { showApps = false },
-                onRefresh = { controller.loadTvApps() },
-                onOpen = { app -> controller.openTvApp(app) },
-                onUninstall = { app -> controller.uninstallTvApp(app) },
-                onInstallWeb = { name, url -> controller.installWebApp(name, url) },
             )
         }
         if (showWake) {
@@ -476,19 +444,11 @@ private fun ExtraControls(
     onToggle: () -> Unit,
     onCommand: (RemoteCommand) -> Unit,
     onText: () -> Unit,
-    onTimer: () -> Unit,
-    onApps: () -> Unit,
     onWake: () -> Unit,
 ) {
     val connected = state.isConnected
     val caps = state.selectedDevice?.capabilities
-    val timerActive = state.sleepTimerEndsAt != null
-    val timerLeft = state.sleepTimerMinutesLeft
-    val moreLabel = when {
-        expanded -> "Meno"
-        timerActive -> "Altro · spegne tra ${timerLeft ?: 1} min"
-        else -> "Altro"
-    }
+    val moreLabel = if (expanded) "Meno" else "Altro"
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth()) {
             Chip(moreLabel, true, Modifier.weight(1f), onClick = onToggle)
@@ -504,10 +464,6 @@ private fun ExtraControls(
                 Chip("Menu", connected && caps.allows(RemoteCommand.MENU), Modifier.weight(1f)) { onCommand(RemoteCommand.MENU) }
                 Chip("Source", connected && caps.allows(RemoteCommand.SOURCE), Modifier.weight(1f)) { onCommand(RemoteCommand.SOURCE) }
                 Chip("Impostazioni", connected && caps.allows(RemoteCommand.SETTINGS), Modifier.weight(1f)) { onCommand(RemoteCommand.SETTINGS) }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Chip("App sul TV", connected && caps?.appManagement == true, Modifier.weight(1f), onClick = onApps)
-                Chip("Spegni tra", true, Modifier.weight(1f), onClick = onTimer)
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Chip("Accensione da app", state.selectedDevice != null, Modifier.weight(1f), onClick = onWake)

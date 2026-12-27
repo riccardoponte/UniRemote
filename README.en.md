@@ -99,17 +99,15 @@ Alternatively use environment variables: `UNIREMOTE_KEYSTORE_FILE`, `UNIREMOTE_K
 
 With the PIN dialog open: `Esc` cancels. With the text dialog open, shortcuts are suspended.
 
-## App shortcuts, sleep timer and reconnection
+## App shortcuts and reconnection
 
 - **App shortcuts**: below the quick row there are **Netflix**, **YouTube**, **DAZN** buttons. They are enabled only if the connected TV supports them:
   - Hisense VIDAA: `applist` reads the installed app data, then `launchapp` sends `appId`, `name`, `url`, `urlType`, `storeType`; if the list does not answer it uses the fallback values (`netflix`, `youtube`, `dazn`).
   - Samsung: `ms.channel.emit` with event `ed.apps.launch` and Tizen app ids (Netflix `3201907018807`, YouTube `111299001912`, DAZN `3201806016390`).
   - LG: `ssap://system.launcher/launch` with id `netflix`, `youtube.leanback.v4`, `dazn`.
   - Roku: `POST /launch/12` (Netflix), `/launch/837` (YouTube), `/launch/158987` (DAZN).
-  - Android TV and DLNA: buttons disabled.
-- **Sleep timer**: button in the "Altro" panel with 15/30/45/60/90/120 minute presets. When it expires the app sends the Power command to the TV; it shows the remaining minutes and can be cancelled from the dialog (or by changing TV). On Android it also works with the app in the background while the process stays alive (Wi-Fi lock and CPU awake during the timer); closing the app by force cancels the timer.
+  - Android TV / Google TV and DLNA: buttons disabled.
 - **Automatic reconnection**: when the app closes, the socket to the TV is closed cleanly (this frees the single remote slot, especially on Hisense VIDAA); when the app comes back to the foreground it reopens the connection, and if a command starts with a dead connection it tries to reconnect first. If the TV is off or off the network the app retries by itself every 5 seconds and reconnects as soon as the TV is reachable again. On Android Wi-Fi stays awake while the TV is connected.
-- **Apps on the TV** ("Altro" panel, Hisense VIDAA only): list of the installed apps read from the TV (`applist`), with **Open** (`launchapp`) and **Uninstall** for removable apps. Uninstall uses the `uninstallapp` action of the official app (first with all app fields, then with `appId` only) and checks the list to see if the app is gone: if the firmware ignores it, the app says so. The **Add web app** section adds a website shortcut to the TV home (`uievent` → `app_install`, `StoreType` 99): it is not a store app. VIDAA is not Android and cannot install APKs or store apps from other devices: use the TV App Store for those.
 
 ## Discovery
 
@@ -179,7 +177,7 @@ With the PIN dialog open: `Esc` cancels. With the text dialog open, shortcuts ar
 
 - No global TLS verification is disabled. For each TV a dedicated `SSLContext` is created with `PinnedIpTrustManager` (`X509ExtendedTrustManager`): the self-signed certificate is accepted **only** if the TLS socket is connected exactly to the selected TV IP; every other check (without socket, on `SSLEngine`, to other IPs/hostnames) is rejected with `CertificateException`.
 - Cleartext HTTP traffic (Roku 8060, UPnP descriptions, DLNA SOAP) is limited to the local network; on Android `usesCleartextTraffic` is enabled because these protocols need it.
-- Android permissions: `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE`, `CHANGE_WIFI_MULTICAST_STATE`, `WAKE_LOCK` (only during the sleep timer). No location permission.
+- Android permissions: `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE`, `CHANGE_WIFI_MULTICAST_STATE`, `WAKE_LOCK`. No location permission.
 
 ## Known limitations (firmware and protocols)
 
@@ -193,7 +191,6 @@ With the PIN dialog open: `Esc` cancels. With the text dialog open, shortcuts ar
 - **Network**: phone/PC and TV must be on the same subnet; networks with client isolation (guest Wi-Fi, VLAN) block SSDP/mDNS and direct ports. On Android the `MulticastLock` is active only during scanning.
 - **Text**: not available on DLNA. On Hisense VIDAA text is typed into the selected TV field, one character at a time: first touch the field on the TV (so the on-screen keyboard appears), then press «Testo» in the app.
 - **App shortcuts**: not available on Android TV and DLNA. The buttons depend on the app installed on the TV and on the region: if an app is missing, the TV may ignore the command or show an error. On Hisense VIDAA launch uses the TV app list; if the list does not answer it tries the fallback values (`netflix`, `youtube`, `dazn`). On Samsung app ids can vary between models and firmware.
-- **Sleep timer**: it uses the Power command, so the TV must accept it from a remote (on Hisense it only turns on via Wake-on-LAN, but it turns off normally). The timer is managed by the app: if the process is closed by force (swipe away from the app list) the timer is lost.
 
 ## Tests
 

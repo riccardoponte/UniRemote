@@ -99,17 +99,15 @@ In alternativa variabili d'ambiente: `UNIREMOTE_KEYSTORE_FILE`, `UNIREMOTE_KEYST
 
 Con il dialogo PIN aperto: `Esc` annulla. Con il dialogo testo aperto le scorciatoie sono sospese.
 
-## App rapide, spegnimento programmato e riconnessione
+## App rapide e riconnessione
 
 - **App rapide**: sotto la riga rapida ci sono i pulsanti **Netflix**, **YouTube**, **DAZN**. Sono attivi solo se la TV collegata li supporta:
   - Hisense VIDAA: `applist` per leggere i dati dell'app installata, poi `launchapp` con `appId`, `name`, `url`, `urlType`, `storeType`; se l'elenco non risponde usa i valori noti (`netflix`, `youtube`, `dazn`).
   - Samsung: `ms.channel.emit` con evento `ed.apps.launch` e app id Tizen (Netflix `3201907018807`, YouTube `111299001912`, DAZN `3201806016390`).
   - LG: `ssap://system.launcher/launch` con id `netflix`, `youtube.leanback.v4`, `dazn`.
   - Roku: `POST /launch/12` (Netflix), `/launch/837` (YouTube), `/launch/158987` (DAZN).
-  - Android TV e DLNA: pulsanti disattivati.
-- **Spegnimento programmato**: pulsante nel pannello «Altro», con preset 15/30/45/60/90/120 minuti. Allo scadere l'app invia il comando Power alla TV; mostra i minuti rimanenti e si annulla dal dialogo (o cambiando TV). Su Android funziona anche con l'app in background finché il processo resta attivo (Wi-Fi lock e CPU attiva durante il timer); se si chiude forzatamente l'app, il timer si annulla.
+  - Android TV / Google TV e DLNA: pulsanti disattivati.
 - **Riconnessione automatica**: quando l'app viene chiusa il socket verso la TV viene chiuso in modo pulito (libera l'unico slot telecomando, soprattutto su Hisense VIDAA); al ritorno in primo piano l'app riapre il collegamento e, se un comando parte con il collegamento caduto, prova prima a ricollegarsi. Se la TV è spenta o non in rete l'app riprova da sola ogni 5 secondi e si ricollega appena torna raggiungibile. Su Android il Wi-Fi resta attivo mentre la TV è collegata.
-- **App sul TV** (pannello «Altro», solo Hisense VIDAA): elenco delle app installate lette dalla TV (`applist`), con **Apri** (`launchapp`) e **Disinstalla** per le app rimovibili. La disinstallazione usa l'azione `uninstallapp` dell'app ufficiale (prima con tutti i campi dell'app, poi col solo `appId`) e verifica sull'elenco se l'app è sparita: se il firmware la ignora, l'app lo dice. La sezione **Aggiungi app web** crea sulla home della TV una scorciatoia a un sito (`uievent` → `app_install`, `StoreType` 99): non è un'app dello store. VIDAA non è Android e non permette di installare APK né app dello store da altri dispositivi: per quelle serve l'App Store sulla TV.
 
 ## Discovery
 
@@ -179,7 +177,7 @@ Con il dialogo PIN aperto: `Esc` annulla. Con il dialogo testo aperto le scorcia
 
 - Nessuna verifica TLS globale disattivata. Per ogni TV viene creato un `SSLContext` dedicato con `PinnedIpTrustManager` (`X509ExtendedTrustManager`): il certificato autofirmato è accettato **solo** se il socket TLS è connesso esattamente all'IP della TV selezionata; ogni altra verifica (senza socket, su `SSLEngine`, verso altri IP/hostname) è rifiutata con `CertificateException`.
 - Il traffico HTTP in chiaro (Roku 8060, descrizioni UPnP, SOAP DLNA) è limitato alla rete locale; su Android è abilitato `usesCleartextTraffic` perché necessario a questi protocolli.
-- Permessi Android: `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE`, `CHANGE_WIFI_MULTICAST_STATE`, `WAKE_LOCK` (solo durante lo spegnimento programmato). Nessun permesso di localizzazione.
+- Permessi Android: `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE`, `CHANGE_WIFI_MULTICAST_STATE`, `WAKE_LOCK`. Nessun permesso di localizzazione.
 
 ## Limiti noti (firmware e protocolli)
 
@@ -193,7 +191,6 @@ Con il dialogo PIN aperto: `Esc` annulla. Con il dialogo testo aperto le scorcia
 - **Rete**: telefono/PC e TV devono stare sulla stessa subnet; reti con isolamento client (guest Wi-Fi, VLAN) bloccano SSDP/mDNS e le porte dirette. Su Android il ``MulticastLock`` è attivo solo durante la scansione.
 - **Testo**: non disponibile su DLNA. Su Hisense VIDAA il testo viene digitato nel campo selezionato sulla TV, un carattere alla volta: prima va toccato il campo (così compare la tastiera a schermo), poi si preme «Testo» nell'app.
 - **App rapide**: non disponibili su Android TV e DLNA. I pulsanti dipendono dall'app installata sulla TV e dalla regione: se un'app non c'è, la TV può ignorare il comando o mostrare un errore. Su Hisense VIDAA l'apertura usa l'elenco app della TV; se l'elenco non risponde prova i valori noti (`netflix`, `youtube`, `dazn`). Su Samsung gli app id possono variare tra modelli e firmware.
-- **Spegnimento programmato**: usa il comando Power, quindi la TV deve accettarlo da telecomando (su Hisense accende solo con Wake-on-LAN ma si spegne normalmente). Il timer è gestito dall'app: se il processo viene chiuso forzatamente (swipe via dall'elenco app) il timer si perde.
 
 ## Test
 

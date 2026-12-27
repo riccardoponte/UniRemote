@@ -38,13 +38,11 @@ class MainActivity : ComponentActivity() {
         val repository = DeviceRepository(File(filesDir, "uniremote"))
         val discovery = MulticastAwareDiscovery(DiscoveryService(), applicationContext)
         controller = RemoteController(repository = repository, discovery = discovery)
-        // Wi-Fi tenuto attivo mentre la TV è collegata (o c'è un timer): la connessione MQTT/WebSocket
-        // non cade quando si passa a un'altra app. CPU tenuta attiva solo con lo spegnimento programmato.
+        // Wi-Fi tenuto attivo mentre la TV è collegata: la connessione MQTT/WebSocket
+        // non cade quando si passa a un'altra app.
         uiScope.launch {
             controller.state.collect { state ->
-                val keepWifi = state.link != LinkState.DISCONNECTED || state.sleepTimerEndsAt != null
-                val keepCpu = state.sleepTimerEndsAt != null
-                updateLocks(keepWifi = keepWifi, keepCpu = keepCpu)
+                updateLocks(keepWifi = state.link != LinkState.DISCONNECTED, keepCpu = false)
             }
         }
         setContent { UniRemoteApp(controller = controller) }

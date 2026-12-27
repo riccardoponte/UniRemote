@@ -1,6 +1,5 @@
 package uniremote.core.controller
 
-import uniremote.core.model.TvAppInfo
 import uniremote.core.model.TvDevice
 
 enum class LinkState { DISCONNECTED, CONNECTING, PAIRING, CONNECTED }
@@ -26,14 +25,6 @@ data class RemoteUiState(
     val pinRequest: PinRequest? = null,
     val isScanning: Boolean = false,
     val isBusy: Boolean = false,
-    /** Spegnimento programmato: istante di scadenza (epoch ms) e minuti mancanti per l'interfaccia. */
-    val sleepTimerEndsAt: Long? = null,
-    val sleepTimerMinutesLeft: Int? = null,
-    /** App installate sulla TV (pannello «App sul TV»). */
-    val tvApps: List<TvAppInfo> = emptyList(),
-    val tvAppsLoading: Boolean = false,
-    val tvAppsBusy: Boolean = false,
-    val tvAppsError: String? = null,
 ) {
     val selectedDevice: TvDevice? get() = devices.firstOrNull { it.id == selectedDeviceId }
     val isConnected: Boolean get() = link == LinkState.CONNECTED

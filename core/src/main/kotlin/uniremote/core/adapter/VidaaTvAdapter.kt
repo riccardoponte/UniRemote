@@ -15,7 +15,6 @@ import org.eclipse.paho.client.mqttv3.MqttMessage
 import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence
 import uniremote.core.model.RemoteCommand
 import uniremote.core.model.TvApp
-import uniremote.core.model.TvAppInfo
 import uniremote.core.model.TvBrand
 import uniremote.core.model.TvCapabilities
 import uniremote.core.protocol.VidaaProtocol
@@ -545,77 +544,6 @@ class VidaaTvAdapter(initial: SavedDevice, private val config: VidaaClientConfig
         publish(VidaaProtocol.topicLaunchApp(clientId), VidaaProtocol.launchAppPayload(app, apps))
     }
 
-    /** Elenco app installate sulla TV. */
-    override suspend fun listApps(): List<TvAppInfo> = withContext(Dispatchers.IO) {
-        val entries = fetchApps(APP_LIST_LOAD_TIMEOUT_MS)
-            ?: throw TvRemoteException("La TV non ha inviato l'elenco app. Riprova.", ErrorKind.TIMEOUT)
-        toTvApps(entries)
-    }
-
-    /** Apre un'app presa dall'elenco della TV, con i suoi campi esatti. */
-    override suspend fun launchAppInfo(app: TvAppInfo) = withContext(Dispatchers.IO) {
-        if (!isConnected) throw offline(saved.name)
-        publish(VidaaProtocol.topicLaunchApp(clientId), VidaaProtocol.launchAppPayload(app))
-    }
-
-    /**
-     * Tenta la disinstallazione con l'azione `uninstallapp` dell'app ufficiale. Il firmware può
-     * ignorarla: il risultato si verifica rileggendo l'elenco app. Prova prima con tutti i campi
-     * dell'app, poi con il solo appId.
-     */
-    override suspend fun uninstallApp(app: TvAppInfo): Boolean = withContext(Dispatchers.IO) {
-        if (!isConnected) throw offline(saved.name)
-        val attempts = listOf(VidaaProtocol.uninstallPayload(app), VidaaProtocol.uninstallIdPayload(app.appId))
-        for (payload in attempts) {
-            runCatching { publish(VidaaProtocol.topicUninstallApp(clientId), payload) }
-            delay(1_200)
-            val after = fetchApps(APP_LIST_LOAD_TIMEOUT_MS) ?: continue
-            if (after.none { it.appId?.trim() == app.appId }) return@withContext true
-        }
-        false
-    }
-
-    /**
-     * Aggiunge alla home della TV una scorciatoia web (`uievent` -> `app_install`, StoreType 99).
-     * La TV può impiegare qualche secondo ad aggiungerla: si ricontrolla l'elenco app.
-     */
-    override suspend fun installWebApp(name: String, url: String): Boolean = withContext(Dispatchers.IO) {
-        if (!isConnected) throw offline(saved.name)
-        val cleanName = name.trim()
-        val cleanUrl = url.trim().let {
-            if (it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)) it else "https://$it"
-        }
-        val id = VidaaProtocol.webAppTileId(cleanUrl)
-        publish(VidaaProtocol.topicUiEvent(clientId), VidaaProtocol.webAppInstallPayload(cleanName, id, cleanUrl))
-        for (attempt in 0 until 4) {
-            delay(if (attempt == 0) 2_000L else 1_500L)
-            val list = fetchApps(APP_LIST_LOAD_TIMEOUT_MS) ?: continue
-            val added = list.any {
-                it.appId?.trim() == id ||
-                    (it.url?.trim() == cleanUrl && it.name?.trim()?.equals(cleanName, ignoreCase = true) == true)
-            }
-            if (added) return@withContext true
-        }
-        false
-    }
-
-    /** Chiede l'elenco app alla TV; null se non risponde entro il tempo indicato. */
-    private suspend fun fetchApps(timeoutMs: Long): List<VidaaProtocol.AppEntry>? {
-        if (!isConnected) throw offline(saved.name)
-        drain(appListReceived)
-        runCatching { publish(VidaaProtocol.topicAppList(clientId), "") }
-        return withTimeoutOrNull(timeoutMs) { appListReceived.receive() }
-    }
-
-    private fun toTvApps(entries: List<VidaaProtocol.AppEntry>): List<TvAppInfo> = entries
-        .mapNotNull { entry ->
-            val id = entry.appId?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-            val name = entry.name?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-            TvAppInfo(id, name, entry.url, entry.urlType, entry.storeType, entry.removable)
-        }
-        .distinctBy { it.appId }
-        .sortedBy { it.name.lowercase() }
-
     override suspend fun disconnect() = withContext(Dispatchers.IO) {
         if (awaitingPin) runCatching { publishAction("ui_service", "authenticationcodeclose", VidaaProtocol.authClosePayload()) }
         awaitingPin = false
@@ -673,8 +601,5 @@ class VidaaTvAdapter(initial: SavedDevice, private val config: VidaaClientConfig
 
         /** Attesa massima dell'elenco app prima di usare i valori predefiniti. */
         const val APP_LIST_TIMEOUT_MS = 1_500L
-
-        /** Attesa dell'elenco app per il pannello «App sul TV». */
-        const val APP_LIST_LOAD_TIMEOUT_MS = 3_000L
     }
 }

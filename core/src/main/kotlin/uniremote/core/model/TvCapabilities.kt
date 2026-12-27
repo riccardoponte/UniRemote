@@ -6,8 +6,6 @@ data class TvCapabilities(
     val textInput: Boolean = false,
     val wakeOnLan: Boolean = false,
     val apps: Set<TvApp> = emptySet(),
-    /** Elenco app, apertura, disinstallazione e aggiunta di app web dalla TV. */
-    val appManagement: Boolean = false,
 ) {
     fun supports(command: RemoteCommand): Boolean = command in commands
     fun supportsApp(app: TvApp): Boolean = app in apps
@@ -28,7 +26,7 @@ data class TvCapabilities(
         fun forBrand(brand: TvBrand): TvCapabilities = when (brand) {
             TvBrand.SAMSUNG, TvBrand.LG -> TvCapabilities(FULL, textInput = true, wakeOnLan = true, apps = ALL_APPS)
             TvBrand.ANDROID_TV -> TvCapabilities(FULL, textInput = true, wakeOnLan = true)
-            TvBrand.HISENSE_VIDAA -> TvCapabilities(FULL, textInput = true, wakeOnLan = true, apps = ALL_APPS, appManagement = true)
+            TvBrand.HISENSE_VIDAA -> TvCapabilities(FULL, textInput = true, wakeOnLan = true, apps = ALL_APPS)
             TvBrand.ROKU -> TvCapabilities(ROKU, textInput = true, wakeOnLan = true, apps = ALL_APPS)
             TvBrand.DLNA -> TvCapabilities(DLNA, textInput = false, wakeOnLan = false)
             TvBrand.UNKNOWN -> TvCapabilities(emptySet())

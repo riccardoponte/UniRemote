@@ -7,7 +7,6 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <!-- Necessario per ricevere i pacchetti multicast SSDP/mDNS durante la scansione -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
-    <!-- CPU attiva mentre è in corso lo spegnimento programmato -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <application
