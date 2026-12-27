@@ -2,6 +2,7 @@ package uniremote.core.adapter
 
 import uniremote.core.model.RemoteCommand
 import uniremote.core.model.TvApp
+import uniremote.core.model.TvAppInfo
 import uniremote.core.model.TvBrand
 import uniremote.core.model.TvCapabilities
 import uniremote.core.store.SavedDevice
@@ -23,6 +24,20 @@ interface TvAdapter {
     suspend fun launchApp(app: TvApp) {
         throw unsupportedApp(app, brand.displayName)
     }
+
+    /** Elenco delle app installate sulla TV. */
+    suspend fun listApps(): List<TvAppInfo> = throw appManagementUnsupported(brand.displayName)
+
+    /** Apre un'app presa dall'elenco della TV. */
+    suspend fun launchAppInfo(app: TvAppInfo) {
+        throw appManagementUnsupported(brand.displayName)
+    }
+
+    /** Tenta di disinstallare un'app. True se la TV l'ha rimossa dall'elenco. */
+    suspend fun uninstallApp(app: TvAppInfo): Boolean = throw appManagementUnsupported(brand.displayName)
+
+    /** Aggiunge alla home della TV una scorciatoia web. True se la TV l'ha aggiunta. */
+    suspend fun installWebApp(name: String, url: String): Boolean = throw appManagementUnsupported(brand.displayName)
 
     /**
      * Avvia o completa l'associazione.
@@ -77,3 +92,6 @@ internal fun unsupported(command: RemoteCommand, brand: String): TvRemoteExcepti
 
 internal fun unsupportedApp(app: TvApp, brand: String): TvRemoteException =
     TvRemoteException("L'apertura di ${app.displayName} non è supportata da $brand.", ErrorKind.UNSUPPORTED)
+
+internal fun appManagementUnsupported(brand: String): TvRemoteException =
+    TvRemoteException("La gestione app non è supportata da $brand.", ErrorKind.UNSUPPORTED)

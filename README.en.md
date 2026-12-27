@@ -107,8 +107,9 @@ With the PIN dialog open: `Esc` cancels. With the text dialog open, shortcuts ar
   - LG: `ssap://system.launcher/launch` with id `netflix`, `youtube.leanback.v4`, `dazn`.
   - Roku: `POST /launch/12` (Netflix), `/launch/837` (YouTube), `/launch/158987` (DAZN).
   - Android TV and DLNA: buttons disabled.
-- **Sleep timer**: button at the bottom of the screen with 15/30/45/60/90/120 minute presets. When it expires the app sends the Power command to the TV; it shows the remaining minutes and can be cancelled from the dialog (or by changing TV). On Android it also works with the app in the background while the process stays alive (Wi-Fi lock and CPU awake during the timer); closing the app by force cancels the timer.
+- **Sleep timer**: button in the "Altro" panel with 15/30/45/60/90/120 minute presets. When it expires the app sends the Power command to the TV; it shows the remaining minutes and can be cancelled from the dialog (or by changing TV). On Android it also works with the app in the background while the process stays alive (Wi-Fi lock and CPU awake during the timer); closing the app by force cancels the timer.
 - **Automatic reconnection**: when the app closes, the socket to the TV is closed cleanly (this frees the single remote slot, especially on Hisense VIDAA); when the app comes back to the foreground it reopens the connection, and if a command starts with a dead connection it tries to reconnect first. If the TV is off or off the network the app retries by itself every 5 seconds and reconnects as soon as the TV is reachable again. On Android Wi-Fi stays awake while the TV is connected.
+- **Apps on the TV** ("Altro" panel, Hisense VIDAA only): list of the installed apps read from the TV (`applist`), with **Open** (`launchapp`) and **Uninstall** for removable apps. Uninstall uses the `uninstallapp` action of the official app (first with all app fields, then with `appId` only) and checks the list to see if the app is gone: if the firmware ignores it, the app says so. The **Add web app** section adds a website shortcut to the TV home (`uievent` → `app_install`, `StoreType` 99): it is not a store app. VIDAA is not Android and cannot install APKs or store apps from other devices: use the TV App Store for those.
 
 ## Discovery
 
@@ -170,8 +171,9 @@ With the PIN dialog open: `Esc` cancels. With the text dialog open, shortcuts ar
 - Handles **volume and mute only**. It is offered only if no primary protocol answers on the TV.
 
 ### Wake-on-LAN
-- **Power** button with the TV not connected (or power command failed): magic packet (6×`0xFF` + 16×MAC) via UDP broadcast `255.255.255.255:9`, repeated 3 times.
-- The MAC is saved when exposed by the protocol: Roku (`wifi-mac`), VIDAA (`modelDescription` block), Android TV certificate. Otherwise (Samsung, LG, DLNA) enter it by hand on first add (optional MAC field).
+- **Power** button with the TV not connected (or power command failed): magic packet (6×`0xFF` + 16×MAC) via UDP broadcast `255.255.255.255` and the TV /24 network broadcast (e.g. `192.168.1.255`), ports 9 and 7, repeated 3 times.
+- The MAC is saved when exposed by the protocol: Roku (`wifi-mac`), VIDAA (`modelDescription` block), Android TV certificate. Otherwise (Samsung, LG, DLNA) enter it by hand on first add (optional MAC field) or from "Altro → Accensione da app".
+- **Turn on from the app** ("Altro" panel): TV settings guide, TV MAC address field and **Test power on** button. To turn on from the app the TV must have "Wake on Wireless Network" (Wi-Fi) or "Wake on LAN" (cable) enabled in Settings → Connection → Network (older models: Settings → Network), quick start if present, and stay in standby connected to power.
 
 ## Network security
 

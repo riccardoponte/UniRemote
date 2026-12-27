@@ -107,8 +107,9 @@ Con il dialogo PIN aperto: `Esc` annulla. Con il dialogo testo aperto le scorcia
   - LG: `ssap://system.launcher/launch` con id `netflix`, `youtube.leanback.v4`, `dazn`.
   - Roku: `POST /launch/12` (Netflix), `/launch/837` (YouTube), `/launch/158987` (DAZN).
   - Android TV e DLNA: pulsanti disattivati.
-- **Spegnimento programmato**: pulsante in fondo alla schermata, con preset 15/30/45/60/90/120 minuti. Allo scadere l'app invia il comando Power alla TV; mostra i minuti rimanenti e si annulla dal dialogo (o cambiando TV). Su Android funziona anche con l'app in background finché il processo resta attivo (Wi-Fi lock e CPU attiva durante il timer); se si chiude forzatamente l'app, il timer si annulla.
+- **Spegnimento programmato**: pulsante nel pannello «Altro», con preset 15/30/45/60/90/120 minuti. Allo scadere l'app invia il comando Power alla TV; mostra i minuti rimanenti e si annulla dal dialogo (o cambiando TV). Su Android funziona anche con l'app in background finché il processo resta attivo (Wi-Fi lock e CPU attiva durante il timer); se si chiude forzatamente l'app, il timer si annulla.
 - **Riconnessione automatica**: quando l'app viene chiusa il socket verso la TV viene chiuso in modo pulito (libera l'unico slot telecomando, soprattutto su Hisense VIDAA); al ritorno in primo piano l'app riapre il collegamento e, se un comando parte con il collegamento caduto, prova prima a ricollegarsi. Se la TV è spenta o non in rete l'app riprova da sola ogni 5 secondi e si ricollega appena torna raggiungibile. Su Android il Wi-Fi resta attivo mentre la TV è collegata.
+- **App sul TV** (pannello «Altro», solo Hisense VIDAA): elenco delle app installate lette dalla TV (`applist`), con **Apri** (`launchapp`) e **Disinstalla** per le app rimovibili. La disinstallazione usa l'azione `uninstallapp` dell'app ufficiale (prima con tutti i campi dell'app, poi col solo `appId`) e verifica sull'elenco se l'app è sparita: se il firmware la ignora, l'app lo dice. La sezione **Aggiungi app web** crea sulla home della TV una scorciatoia a un sito (`uievent` → `app_install`, `StoreType` 99): non è un'app dello store. VIDAA non è Android e non permette di installare APK né app dello store da altri dispositivi: per quelle serve l'App Store sulla TV.
 
 ## Discovery
 
@@ -170,8 +171,9 @@ Con il dialogo PIN aperto: `Esc` annulla. Con il dialogo testo aperto le scorcia
 - Gestisce **solo volume e mute**. Viene proposto solo se nessun protocollo primario risponde sulla TV.
 
 ### Wake-on-LAN
-- Tasto **Power** con TV non collegata (o comando power fallito): magic packet (6×`0xFF` + 16×MAC) via UDP broadcast `255.255.255.255:9`, ripetuto 3 volte.
-- Il MAC viene salvato quando esposto dal protocollo: Roku (`wifi-mac`), VIDAA (blocco `modelDescription`), certificato della TV Android TV. Negli altri casi (Samsung, LG, DLNA) va inserito a mano alla prima aggiunta (campo MAC opzionale).
+- Tasto **Power** con TV non collegata (o comando power fallito): magic packet (6×`0xFF` + 16×MAC) via UDP broadcast `255.255.255.255` e broadcast della rete /24 della TV (es. `192.168.1.255`), porte 9 e 7, ripetuto 3 volte.
+- Il MAC viene salvato quando esposto dal protocollo: Roku (`wifi-mac`), VIDAA (blocco `modelDescription`), certificato della TV Android TV. Negli altri casi (Samsung, LG, DLNA) va inserito a mano alla prima aggiunta (campo MAC opzionale) o da «Altro → Accensione da app».
+- **Accensione da app** (pannello «Altro»): guida alle impostazioni della TV, campo per il MAC address della TV e pulsante **Prova accensione**. Per accendersi da app la TV deve avere attivi «Wake on Wireless Network» (Wi-Fi) o «Wake on LAN» (cavo) in Impostazioni → Connessione → Rete (sui modelli più vecchi Impostazioni → Rete), l'avvio rapido se presente, e restare in standby collegata alla corrente.
 
 ## Sicurezza di rete
 

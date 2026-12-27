@@ -4,6 +4,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
@@ -12,6 +13,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import uniremote.core.model.RemoteCommand
 import uniremote.core.model.TvApp
+import uniremote.core.model.TvAppInfo
 
 /** Protocollo Hisense VIDAA (RemoteNOW): broker MQTT TLS sulla porta 36669. */
 object VidaaProtocol {
@@ -32,6 +34,12 @@ object VidaaProtocol {
 
     /** Elenco app installate: la TV risponde su `/remoteapp/mobile/<client>/ui_service/data/applist`. */
     fun topicAppList(clientId: String): String = topicAction("ui_service", clientId, "applist")
+
+    /** Disinstallazione app (azione presente nell'app ufficiale RemoteNOW; il firmware può ignorarla). */
+    fun topicUninstallApp(clientId: String): String = topicAction("ui_service", clientId, "uninstallapp")
+
+    /** Eventi interfaccia: aggiunge alla home un tile di app web (`app_install`). */
+    fun topicUiEvent(clientId: String): String = topicAction("ui_service", clientId, "uievent")
 
     /**
      * Token della tastiera a schermo VIDAA: `Lit_<carattere>` per ogni carattere
@@ -60,17 +68,40 @@ object VidaaProtocol {
         val url: String?,
         val urlType: Int?,
         val storeType: Int?,
+        val icon: String? = null,
+        val removable: Boolean = false,
     )
 
-    /** Converte la risposta `applist` (array JSON di app) in elenco di voci. */
+    /**
+     * Converte la risposta `applist` (array JSON di app, anche dentro un oggetto) in elenco di voci.
+     * `isunInstalled = true` indica un'app che la TV permette di rimuovere; le scorciatoie web
+     * (`url` che inizia con http) sono sempre rimovibili.
+     */
     fun parseAppList(payload: String): List<AppEntry> = runCatching {
-        val array = Json.parseToJsonElement(payload) as? JsonArray ?: return emptyList()
+        val array = when (val root = Json.parseToJsonElement(payload)) {
+            is JsonArray -> root
+            is JsonObject -> root.values.firstOrNull { it is JsonArray } as? JsonArray ?: return emptyList()
+            else -> return emptyList()
+        }
         array.mapNotNull { element ->
             val obj = element as? JsonObject ?: return@mapNotNull null
             fun text(key: String): String? = (obj[key] as? JsonPrimitive)?.contentOrNull
             fun number(key: String): Int? = (obj[key] as? JsonPrimitive)?.let { it.intOrNull ?: it.contentOrNull?.toIntOrNull() }
+            fun flag(key: String): Boolean? = (obj[key] as? JsonPrimitive)?.let { it.booleanOrNull ?: it.contentOrNull?.toBooleanStrictOrNull() }
             val name = text("name") ?: return@mapNotNull null
-            AppEntry(text("appId"), name, text("url"), number("urlType"), number("storeType"))
+            val url = text("url")
+            val uninstallable = listOf("isunInstalled", "isUninstalled", "removable")
+                .firstNotNullOfOrNull { flag(it) } ?: false
+            val webApp = !url.isNullOrBlank() && url.startsWith("http", ignoreCase = true)
+            AppEntry(
+                appId = text("appId"),
+                name = name,
+                url = url,
+                urlType = number("urlType"),
+                storeType = number("storeType"),
+                icon = text("httpIcon"),
+                removable = uninstallable || webApp,
+            )
         }
     }.getOrDefault(emptyList())
 
@@ -103,6 +134,44 @@ object VidaaProtocol {
             put("appUrl", url)
         }.toString()
     }
+
+    /** Corpo di `launchapp` per un'app presa dall'elenco della TV (campi esatti dell'app). */
+    fun launchAppPayload(app: TvAppInfo): String = buildJsonObject {
+        put("appId", app.appId)
+        put("name", app.name)
+        put("url", app.url ?: "")
+        put("urlType", app.urlType ?: 37)
+        put("storeType", app.storeType ?: 0)
+        put("appName", app.name)
+        put("appUrl", app.url ?: "")
+    }.toString()
+
+    /** Corpo di `uninstallapp` con i campi dell'app. */
+    fun uninstallPayload(app: TvAppInfo): String = buildJsonObject {
+        put("appId", app.appId)
+        put("name", app.name)
+        app.url?.let { put("url", it) }
+        app.urlType?.let { put("urlType", it) }
+        app.storeType?.let { put("storeType", it) }
+    }.toString()
+
+    /** Corpo di `uninstallapp` ridotto al solo appId (secondo tentativo). */
+    fun uninstallIdPayload(appId: String): String = buildJsonObject { put("appId", appId) }.toString()
+
+    /** Id stabile per una scorciatoia web, derivato dall'indirizzo. */
+    fun webAppTileId(url: String): String =
+        "app.uniremote." + md5Upper(url.trim().lowercase()).take(12).lowercase()
+
+    /** Corpo di `uievent` che aggiunge alla home un tile di app web (StoreType 99). */
+    fun webAppInstallPayload(name: String, id: String, url: String): String = buildJsonObject {
+        put("type", "app_install")
+        put("app_info", buildJsonObject {
+            put("Title", name)
+            put("Id", id)
+            put("URL", url)
+            put("StoreType", 99)
+        })
+    }.toString()
 
     fun wildcardTopics(clientId: String): List<String> = listOf(
         "/remoteapp/mobile/broadcast/#",

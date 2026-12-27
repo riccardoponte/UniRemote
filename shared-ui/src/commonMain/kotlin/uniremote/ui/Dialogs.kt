@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import uniremote.core.controller.PinRequest
 import uniremote.core.controller.RemoteUiState
+import uniremote.core.model.TvAppInfo
 import uniremote.core.model.TvBrand
 import uniremote.core.model.TvDevice
 
@@ -318,6 +319,228 @@ fun SleepTimerDialog(
                 fontSize = 11.sp,
                 lineHeight = 15.sp,
             )
+        }
+    }
+}
+
+// ------------------------------------------------------------------ app sul TV
+
+@Composable
+fun TvAppsDialog(
+    state: RemoteUiState,
+    onDismiss: () -> Unit,
+    onRefresh: () -> Unit,
+    onOpen: (TvAppInfo) -> Unit,
+    onUninstall: (TvAppInfo) -> Unit,
+    onInstallWeb: (name: String, url: String) -> Unit,
+) {
+    var confirmApp by remember { mutableStateOf<TvAppInfo?>(null) }
+    var webName by remember { mutableStateOf("") }
+    var webUrl by remember { mutableStateOf("") }
+    val busy = state.tvAppsBusy
+    val canAddWeb = !busy && webName.isNotBlank() && webUrl.isNotBlank()
+
+    UniDialog(
+        onDismiss = onDismiss,
+        title = "App sul TV",
+        confirmLabel = "Chiudi",
+        confirmEnabled = !state.tvAppsLoading,
+        onConfirm = onDismiss,
+        dismissLabel = "Aggiorna",
+        onDismissClick = onRefresh,
+    ) {
+        Column(
+            Modifier.fillMaxWidth().heightIn(max = 430.dp).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (state.tvAppsLoading || busy) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(color = UniColors.Accent, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        if (state.tvAppsLoading) "Leggo l'elenco app dalla TV…" else "Comunicazione con la TV…",
+                        color = UniColors.TextSecondary,
+                        fontSize = 11.sp,
+                    )
+                }
+            }
+            val errorText = state.tvAppsError
+            if (errorText != null) {
+                Text(errorText, color = UniColors.Error, fontSize = 12.sp, lineHeight = 16.sp)
+            }
+            if (state.tvApps.isEmpty() && !state.tvAppsLoading && errorText == null) {
+                Text("Nessuna app nell'elenco della TV.", color = UniColors.TextSecondary, fontSize = 12.sp)
+            }
+            state.tvApps.forEach { app ->
+                TvAppRow(app, enabled = !busy, onOpen = { onOpen(app) }, onUninstall = { confirmApp = app })
+            }
+            Spacer(Modifier.height(2.dp))
+            Text("Aggiungi app web", color = UniColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Text(
+                "Crea sulla home della TV una scorciatoia a un sito: apre la pagina nel browser della TV. Non è un'app dello store. Per installare app vere (Netflix, DAZN…) usa l'App Store sulla TV: VIDAA non permette di installarle da altri dispositivi.",
+                color = UniColors.TextSecondary,
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
+            )
+            UniTextField(webName, { webName = it }, label = "Nome", placeholder = "Es. Il mio sito")
+            UniTextField(webUrl, { webUrl = it }, label = "Indirizzo web", placeholder = "https://esempio.it", keyboardType = KeyboardType.Uri)
+            Surface(
+                onClick = { onInstallWeb(webName, webUrl) },
+                enabled = canAddWeb,
+                shape = RoundedCornerShape(12.dp),
+                color = if (canAddWeb) UniColors.SurfaceHigh else UniColors.SurfacePressed,
+                modifier = Modifier.fillMaxWidth().height(40.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        "Aggiungi alla home",
+                        color = if (canAddWeb) UniColors.TextPrimary else UniColors.TextMuted,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
+    }
+
+    val pending = confirmApp
+    if (pending != null) {
+        AlertDialog(
+            onDismissRequest = { confirmApp = null },
+            containerColor = UniColors.Surface,
+            titleContentColor = UniColors.TextPrimary,
+            textContentColor = UniColors.TextSecondary,
+            shape = RoundedCornerShape(22.dp),
+            title = { Text("Disinstalla app", color = UniColors.TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
+            text = { Text("Rimuovere «${pending.name}» dalla TV?", color = UniColors.TextSecondary, fontSize = 13.sp, lineHeight = 18.sp) },
+            confirmButton = {
+                TextButton(onClick = { confirmApp = null; onUninstall(pending) }) {
+                    Text("Disinstalla", color = UniColors.Error, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmApp = null }) {
+                    Text("Annulla", color = UniColors.TextSecondary, fontSize = 13.sp)
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun TvAppRow(app: TvAppInfo, enabled: Boolean, onOpen: () -> Unit, onUninstall: () -> Unit) {
+    Surface(shape = RoundedCornerShape(14.dp), color = UniColors.SurfaceHigh, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(start = 10.dp, end = 2.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(30.dp).clip(CircleShape).background(UniColors.SurfacePressed),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(app.name.take(1).uppercase(), color = UniColors.TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(app.name, color = UniColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(if (app.isWebApp) "App web" else "App TV", color = UniColors.TextSecondary, fontSize = 10.sp, maxLines = 1)
+            }
+            TextButton(onClick = onOpen, enabled = enabled) {
+                Text("Apri", color = if (enabled) UniColors.Accent else UniColors.TextMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            }
+            if (app.removable) {
+                TextButton(onClick = onUninstall, enabled = enabled) {
+                    Text("Disinstalla", color = if (enabled) UniColors.Error else UniColors.TextMuted, fontSize = 11.sp)
+                }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ accensione da app
+
+@Composable
+fun WakeOnLanDialog(
+    device: TvDevice?,
+    notice: String?,
+    error: String?,
+    onDismiss: () -> Unit,
+    onSaveMac: (String) -> Unit,
+    onWake: () -> Unit,
+) {
+    var mac by remember(device?.id, device?.mac) { mutableStateOf(device?.mac.orEmpty()) }
+    val macValid = mac.isBlank() || uniremote.core.util.MacAddress.isValid(mac)
+    UniDialog(
+        onDismiss = onDismiss,
+        title = "Accensione da app",
+        confirmLabel = "Salva MAC",
+        confirmEnabled = mac.isNotBlank() && macValid,
+        onConfirm = { onSaveMac(mac.trim()) },
+        dismissLabel = "Chiudi",
+    ) {
+        Column(
+            Modifier.fillMaxWidth().heightIn(max = 430.dp).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                "Per accendere la TV dall'app la TV deve accettare il segnale di accensione (Wake-on-LAN) e restare in standby collegata alla corrente.",
+                color = UniColors.TextSecondary,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+            )
+            Text("Cosa attivare sulla TV", color = UniColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            val steps = listOf(
+                "1. Apri Impostazioni → Connessione → Rete (sui modelli più vecchi: Impostazioni → Rete).",
+                "2. Attiva «Wake on Wireless Network» se la TV usa il Wi-Fi, oppure «Wake on LAN» se usa il cavo di rete.",
+                "3. Se c'è, in Impostazioni → Sistema attiva l'avvio rapido (Quick Start / Fast Power On).",
+                "4. Spegni la TV col telecomando e non staccarla dalla corrente: dopo un'interruzione di corrente serve accenderla una volta col telecomando.",
+            )
+            steps.forEach { step ->
+                Text(step, color = UniColors.TextSecondary, fontSize = 12.sp, lineHeight = 16.sp)
+            }
+            if (device?.brand == TvBrand.HISENSE_VIDAA) {
+                Text(
+                    "Su Hisense VIDAA i nomi possono essere in italiano: «Riattivazione rete wireless» e «Riattivazione LAN». Su alcuni modelli queste voci non ci sono e la TV non si può accendere da app.",
+                    color = UniColors.TextMuted,
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                )
+            }
+            Spacer(Modifier.height(2.dp))
+            UniTextField(
+                value = mac,
+                onValueChange = { mac = it },
+                label = "MAC address della TV",
+                placeholder = "AA:BB:CC:DD:EE:FF",
+                keyboardType = KeyboardType.Ascii,
+            )
+            if (!macValid) {
+                Text("MAC address non valido. Esempio: AA:BB:CC:DD:EE:FF", color = UniColors.Error, fontSize = 11.sp)
+            }
+            Text(
+                "Di solito il MAC è già salvato. Se manca, lo trovi sulla TV in Impostazioni → Rete (o Stato rete).",
+                color = UniColors.TextMuted,
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
+            )
+            val canWake = mac.isNotBlank() && macValid
+            Surface(
+                onClick = onWake,
+                enabled = canWake,
+                shape = RoundedCornerShape(12.dp),
+                color = if (canWake) UniColors.SurfaceHigh else UniColors.SurfacePressed,
+                modifier = Modifier.fillMaxWidth().height(40.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        "Prova accensione",
+                        color = if (canWake) UniColors.TextPrimary else UniColors.TextMuted,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+            val feedback = error ?: notice
+            if (feedback != null) {
+                Text(feedback, color = if (error != null) UniColors.Error else UniColors.Accent, fontSize = 12.sp, lineHeight = 16.sp)
+            }
         }
     }
 }

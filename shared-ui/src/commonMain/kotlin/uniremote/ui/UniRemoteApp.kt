@@ -63,6 +63,8 @@ fun UniRemoteApp(
     var showText by remember { mutableStateOf(false) }
     var showTimer by remember { mutableStateOf(false) }
     var showMore by remember { mutableStateOf(false) }
+    var showApps by remember { mutableStateOf(false) }
+    var showWake by remember { mutableStateOf(false) }
 
     LaunchedEffect(showText) { onTextDialogChange(showText) }
     DisposableEffect(Unit) { onDispose { onTextDialogChange(false) } }
@@ -102,6 +104,11 @@ fun UniRemoteApp(
                     onCommand = press,
                     onText = { showText = true },
                     onTimer = { showTimer = true },
+                    onApps = {
+                        controller.loadTvApps()
+                        showApps = true
+                    },
+                    onWake = { showWake = true },
                 )
                 Spacer(Modifier.weight(0.4f))
             }
@@ -154,6 +161,26 @@ fun UniRemoteApp(
                     showTimer = false
                     controller.cancelSleepTimer()
                 },
+            )
+        }
+        if (showApps) {
+            TvAppsDialog(
+                state = state,
+                onDismiss = { showApps = false },
+                onRefresh = { controller.loadTvApps() },
+                onOpen = { app -> controller.openTvApp(app) },
+                onUninstall = { app -> controller.uninstallTvApp(app) },
+                onInstallWeb = { name, url -> controller.installWebApp(name, url) },
+            )
+        }
+        if (showWake) {
+            WakeOnLanDialog(
+                device = state.selectedDevice,
+                notice = state.notice,
+                error = state.error,
+                onDismiss = { showWake = false },
+                onSaveMac = { mac -> controller.updateDeviceMac(mac) },
+                onWake = { controller.wakeTv() },
             )
         }
         state.pinRequest?.let { request ->
@@ -450,6 +477,8 @@ private fun ExtraControls(
     onCommand: (RemoteCommand) -> Unit,
     onText: () -> Unit,
     onTimer: () -> Unit,
+    onApps: () -> Unit,
+    onWake: () -> Unit,
 ) {
     val connected = state.isConnected
     val caps = state.selectedDevice?.capabilities
@@ -476,8 +505,12 @@ private fun ExtraControls(
                 Chip("Source", connected && caps.allows(RemoteCommand.SOURCE), Modifier.weight(1f)) { onCommand(RemoteCommand.SOURCE) }
                 Chip("Impostazioni", connected && caps.allows(RemoteCommand.SETTINGS), Modifier.weight(1f)) { onCommand(RemoteCommand.SETTINGS) }
             }
-            Row(Modifier.fillMaxWidth()) {
-                Chip("Spegnimento programmato", true, Modifier.weight(1f), onClick = onTimer)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Chip("App sul TV", connected && caps?.appManagement == true, Modifier.weight(1f), onClick = onApps)
+                Chip("Spegni tra", true, Modifier.weight(1f), onClick = onTimer)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Chip("Accensione da app", state.selectedDevice != null, Modifier.weight(1f), onClick = onWake)
             }
         }
     }
@@ -499,6 +532,7 @@ private fun Chip(label: String, enabled: Boolean, modifier: Modifier = Modifier,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
